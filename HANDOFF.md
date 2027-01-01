@@ -156,7 +156,7 @@
 
 ## 9. 编译验证（2027-01-01）
 
-本机缺 Rust 工具链（无 `cargo`/`rustc`/`rustup`）、MSVC 构建工具、WiX 5 与 Python 3.13 宿主 Python，**本机不能编译 Windows 客户端/MSI**；改用 GitHub Actions 手动触发 CI（`gh workflow run ci.yml -R dreamfoxy/OpenSky --ref main`）。
+本机仍缺 MSVC 构建工具（链接器 `cl.exe`）、WiX 5 与 Python 3.13 宿主 Python，**本机不能链接 Windows 客户端/MSI**；Rust 工具链已在 2027-01-01 装到用户级 `%USERPROFILE%\.cargo`（rustup + `1.98.1` minimal，无管理员），只能做 `cargo update` 这类不链接的操作。构建验证改用 GitHub Actions 手动触发 CI（`gh workflow run ci.yml -R dreamfoxy/OpenSky --ref main`）。
 
 - 第一轮 run `53076856207`（commit `c3d6174`）：`msi`、`rust-windows`、`python-windows` 等成功，暴露 4 个问题：
   - `lint`：`tests/test_dictation.py` 一行不符合 `ruff format`（已改）；
@@ -165,3 +165,4 @@
   - `audit`：`pip-audit` 报 `pillow 13.0.0` 的 CVE-2026-137940，PyPI 最新仍是 13.0.0，**暂无修复版本**（未处理）。
 - 第二轮 run `53078675218`（commit `a633f8e`）：`msi`、`rust-windows`、`python-windows`、`python-ubuntu`、`python-macos`、`rust-ubuntu`、`rust-macos`、`swift`、`install`、`lint`、`leak-scan`、`gitleaks`、`schema`、`workflows`、`linux-e2e` 全绿；**唯一失败 `audit`**（仍是 pillow 13.0.0 的 CVE，无可用修复）。CI 未上传 MSI 产物（`msi` job 只构建、安装、检查、卸载）。
 - 2027-01-01：按用户决定，在 `Makefile` 的 `ci-deps` 三条 `pip-audit` 上加 `--ignore-vuln CVE-2026-137940`（变量 `AUDIT_IGNORE`，注释写明待 pillow 13.1.0 发布并在 `pyproject.toml`、两个 lock 里升级后删掉）。该 CVE 触发需恶意 TIFF 走 `ImageMath`，OpenSky 代码无 `ImageMath` 调用，运行时不可达。
+- 2027-01-01：`audit` 的 `pip-audit` 部分已通过（`1 ignored`），但其后的 `cargo-deny` 报 `zbus 5.13.2` / `zvariant 5.9.2` 的 4 条 RustSec 公告（RUSTSEC-2026-0724、0740、0741、0752；Linux 客户端的 D-Bus 依赖）。本机装了用户级 rustup（`%USERPROFILE%\.cargo`，无管理员）后执行 `cargo update -p zbus`：`zbus`/`zbus_macros` 5.13.2→5.19.3、`zbus_names` 4.3.1→4.3.5、`zvariant` 5.9.2→5.15.3、新增 `zcheapstr 1.4.0`、`Cargo.lock` 重新生成，`clients/linux/Cargo.toml` 的 zbus 约束改为 `=5.19.3`，workspace 的 `rust-version` 1.85→1.87（新 zbus 要求）。
