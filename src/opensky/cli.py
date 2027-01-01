@@ -199,12 +199,18 @@ async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
     import httpx
 
     out = []
+    # The server the selected `openai-compatible:<model>` runs on is often not one
+    # of the three below; its configured base_url is the one to ask.
+    vendors = ["ollama", "lmstudio", "vllm"]
+    configured, _ = split_spec(cfg.provider)
+    if configured == "openai-compatible":
+        vendors.append(configured)
     # Loopback servers skip HTTP(S)_PROXY: a proxy cannot reach this Mac's localhost.
     async with (
         httpx.AsyncClient(timeout=0.5, trust_env=False, transport=transport) as local_c,
         httpx.AsyncClient(timeout=0.5, transport=transport) as remote_c,
     ):
-        for vendor in ("ollama", "lmstudio", "vllm"):
+        for vendor in vendors:
             try:
                 url = cfg.base_url(vendor)
             except ValueError as exc:

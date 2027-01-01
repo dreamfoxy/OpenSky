@@ -22,7 +22,7 @@
 | # | 做什么 | 期望 | 结果 |
 |---|---|---|---|
 | P1 | 双击 MSI 安装（未签名，SmartScreen 会拦一次） | 装到 `C:\Program Files\OpenSky`，开始菜单和已安装列表有 OpenSky | — 本轮没装（需管理员）；`msiexec /a` 解包成功，包内有 `opensky-windows.exe`、brain、内嵌 Python |
-| P2 | 运行 `opensky doctor` | 列出模型、key 是否找到（只显示名字）、要修的事 | ⚠️ 见「本轮发现 1」：把已配置且可达的本地 `openai-compatible` 判成「No model is reachable」 |
+| P2 | 运行 `opensky doctor` | 列出模型、key 是否找到（只显示名字）、要修的事 | ✅ 见「本轮发现 1」（已修）：`Local OpenAI-compatible servers` 现在会查配置的 `base_urls.openai-compatible`，实机 8686 报 `reachable … (1 models)`，结尾 `All good` |
 | P3 | 运行 `opensky dictation status` | `whisper :8178 up`、`qwen3vl :8686 up` | ✅ `whisper: :8178 up`、`qwen3vl: :8686 up` |
 | P4 | 起 brain：`opensky start --provider <模型> --decider local` | 终端打印 Control Center 链接，浏览器打开并自动登录 | ✅ `opensky start --no-open` 打印链接；`POST /api/login` 拿到 token，第二次用同一 code 返回 401 |
 | P5 | 占住 8777 端口后再起一次 `opensky start` | 打印 `note: Control Center port 8777 is already in use: using 8778`，链接指向 8778 | ✅ 8777 被别的程序占着时打印该提示，链接与端口都是 8778 |
@@ -131,12 +131,14 @@
 本轮只做了能自动化的部分（`opensky start --no-open` + MSI 解包出的 `opensky-windows.exe --stay --mode dry-run` + Control Center 的 HTTP API），
 其余格子保持空白。两条要修的问题：
 
-1. **`opensky doctor` 把配好的本地模型判成「没有可用模型」**（P2）。
+1. **`opensky doctor` 把配好的本地模型判成「没有可用模型」**（P2）—— **已修**。
    `~/.config/opensky/config.toml` 里是 `provider = "openai-compatible:D:/AI-Models/Qwen3VL-2B-Instruct-Q8_0.gguf"`、
    `base_urls.openai-compatible = "http://127.0.0.1:8686/v1"`，8686 也确实在答；`doctor` 仍打印
    `To fix (1): 1. No model is reachable. Set $env:OPENROUTER_API_KEY ... or start Ollama`，`--ping` 一节是空的
    （`Local OpenAI-compatible servers` 只查 ollama / lmstudio / vllm 的默认端口，没查配置的 base_url）。
    照这句提示去设 OpenRouter key 是白做的——同一个配置 `opensky run --dry-run` 能正常跑 6 轮。
+   修法：`cli.py` 的 `_local_servers()` 在选中 `openai-compatible:<模型>` 时把它配置的 `base_url` 也探一遍；
+   实机重跑 `opensky doctor` 列出 `openai-compatible  reachable at http://127.0.0.1:8686/v1 (1 models)`，结尾 `All good`。
 2. **本机 `cargo build -p opensky-windows` 失败**（P6）：`link.exe not found`（没装 MSVC 构建工具）。
    不算代码 bug，但 README 的 Windows 客户端命令在这台机器上跑不了；MSI 里的 `bin/opensky-windows.exe` 可用。
 

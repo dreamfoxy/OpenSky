@@ -110,6 +110,37 @@ def test_doctor_fix_for_unreachable_local_provider_with_a_key_for_another(monkey
     assert len(fixes) == 1 and "vLLM" in fixes[0] and "--provider openrouter:" in fixes[0]
 
 
+def test_doctor_finds_the_configured_openai_compatible_server(monkeypatch, capsys, tmp_path):
+    """`provider = openai-compatible:<model>` on a server of one's own (issue: doctor said no model)."""
+    _clear_keys(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    toml = tmp_path / "opensky.toml"
+    toml.write_text(
+        'provider = "openai-compatible:Qwen3VL"\ndecider = "local"\n'
+        '[base_urls]\n"openai-compatible" = "http://127.0.0.1:8686/v1"\n'
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.port == 8686:
+            return httpx.Response(200, json=MODELS)
+        raise httpx.ConnectError("connection refused")
+
+    real = cli._local_servers
+    monkeypatch.setattr(cli, "_local_servers", lambda cfg: real(cfg, transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(cli, "_perm_checks", lambda: ALL_OK)
+    monkeypatch.setattr(cli, "app_selection", lambda: (None, None))
+    monkeypatch.setattr(cli, "_port_open", lambda host, port: True)
+    monkeypatch.setattr(cli, "pointer_check", lambda cfg: ("ok", None))
+    monkeypatch.setattr(cli, "chatgpt_plan_check", lambda cfg: ("not used", None))
+    monkeypatch.setattr(cli, "agent_accounts_check", lambda: [])
+    monkeypatch.setattr(cli, "voice_check", lambda cfg: ("ok", None))
+    assert main(["doctor", "--config", str(toml)]) == 0
+    out = capsys.readouterr().out
+    assert "No model is reachable" not in out
+    assert "openai-compatible" in out and "8686" in out
+    assert "All good" in out
+
+
 def test_local_servers_with_no_models_are_not_up():
     local = [
         ("ollama", "reachable at http://127.0.0.1:11434/v1 (0 models)"),
