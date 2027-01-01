@@ -1413,7 +1413,12 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--center", action="store_true", help="also serve the Control Center and run scheduled workflows"
     )
-    serve.add_argument("--center-port", type=int, default=8777, help="Control Center port (default 8777)")
+    serve.add_argument(
+        "--center-port",
+        type=int,
+        default=8777,
+        help="Control Center port (default 8777; the next free port is used when it is taken)",
+    )
     serve.add_argument("--open-center", action="store_true", help="--center, opened in the browser")
     serve.set_defaults(func=cmd_serve)
     start = sub.add_parser("start", help="start OpenSky: the brain and the Control Center, opened in your browser")
@@ -1839,9 +1844,8 @@ def cmd_serve(args):
         # 48 on macOS, 98 on Linux; Windows sockets report WSAEADDRINUSE (10048).
         if exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):
             check = f"netstat -ano | findstr :{args.port}" if sys.platform == "win32" else f"lsof -i :{args.port}"
-            other = f" or {args.center_port} (the Control Center)" if center else ""
             print(
-                f"error: port {args.port}{other} is already in use. Another brain may be running "
+                f"error: port {args.port} is already in use. Another brain may be running "
                 f"(check with: {check}), or pass --port.",
                 file=sys.stderr,
             )

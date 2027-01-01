@@ -279,3 +279,34 @@ def test_without_a_client_a_task_is_a_dry_run(monkeypatch):
         assert (await http.get("/api/frame")).headers["content-type"] == "image/jpeg"
 
     use(test)
+
+
+def test_the_center_moves_to_the_next_free_port_when_its_port_is_taken():
+    import socket
+
+    from opensky.server import _bind_center
+
+    taken = socket.create_server(("127.0.0.1", 0))
+    port = taken.getsockname()[1]
+    sock, got = _bind_center(port)
+    try:
+        assert got != port and got > port
+        assert sock.getsockname()[1] == got
+    finally:
+        sock.close()
+        taken.close()
+
+
+def test_the_center_keeps_the_port_it_asked_for_when_it_is_free():
+    import socket
+
+    from opensky.server import _bind_center
+
+    probe = socket.create_server(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    sock, got = _bind_center(port)
+    try:
+        assert got == port
+    finally:
+        sock.close()

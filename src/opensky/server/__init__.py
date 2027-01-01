@@ -7,6 +7,7 @@ user profile's ACLs, and every request must carry that token.
 """
 
 import asyncio
+import errno
 import functools
 import hashlib
 import hmac
@@ -347,6 +348,23 @@ def ws_logger() -> logging.Logger:
     return log
 
 
+CENTER_PORT_TRIES = 10
+
+
+def _bind_center(port: int) -> tuple[socket.socket, int]:
+    """The Control Center socket: `port`, or the next free port, because 8777
+    is a common default of other programs and the brain itself is fine. A
+    port that is busy for another reason still raises."""
+    busy = (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", errno.EADDRINUSE))
+    for candidate in range(port, port + CENTER_PORT_TRIES):
+        try:
+            return socket.create_server(("127.0.0.1", candidate)), candidate
+        except OSError as exc:
+            if exc.errno not in busy:
+                raise
+    raise OSError(errno.EADDRINUSE, f"no free Control Center port in {port}..{port + CENTER_PORT_TRIES - 1}")
+
+
 @asynccontextmanager
 async def control_center(hub, port, pinned, on_ready):
     """The Control Center's web server and the workflow schedule, for the
@@ -358,7 +376,10 @@ async def control_center(hub, port, pinned, on_ready):
     hub.store.prune()
     center = Center(hub, port, pinned)
     # Bound here, so a port in use is a plain error before the brain says it is ready.
-    sock = socket.create_server(("127.0.0.1", port))
+    sock, open_port = _bind_center(port)
+    if open_port != port:
+        print(f"note: Control Center port {port} is already in use: using {open_port}", flush=True)
+        center.port = open_port
     server = create_server(center.app())
     server.install_signal_handlers = lambda: None  # type: ignore[attr-defined]
     web = asyncio.create_task(server._serve([sock]))  # serve() would take over Ctrl+C
