@@ -409,7 +409,7 @@ function editWorkflow(w, data) {
   const at = h("input", { type: "time", value: w.schedule?.at || "09:00", "aria-label": "Time" });
   const days = data.days.map((d) => h("input", { type: "checkbox", value: d, checked: w.schedule ? w.schedule.days.includes(d) : !["sat", "sun"].includes(d) }));
   const when_ = h("div", { hidden: !w.schedule }, h("div", { class: "row" }, at, days.map((d) => h("label", { class: "inline" }, d, d.value[0].toUpperCase() + d.value.slice(1)))),
-    h("p", { class: "hint" }, "Runs if OpenSky is open with a client connected and idle. If nobody answers a confirmation, the answer is no."));
+    h("p", { class: "hint" }, "Runs if OpenSky is open and idle; with a client connected it acts there, else it is a dry run. If nobody answers a confirmation, the answer is no."));
   const blanks = h("div");
   const defaults = { ...(w.defaults || {}) };
   const drawBlanks = () => {
