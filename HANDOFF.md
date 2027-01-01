@@ -141,3 +141,15 @@
   - 页面逻辑 `.scratch/voice-qa/voice_page_test.mjs`（假页面 + 假 WebSocket 驱动 `windowsVoice`）：唤醒词按钮发 `wake` / 再点发 `stop`；勾选「识别完直接 Run」后 `text` 落下、`idle` 到达才点 Run；未勾选不点。PASS。
   - `tests/test_windows_dictation.py::test_dictation_forwards_only_fixed_commands_and_final_text` 已断言 relay 放行 `wake`；`tests/test_windows_dictation.py + tests/test_wake.py + tests/test_dictation.py` 共 27 项通过（exit 0）。
 - 真人实测（2027-01-01 09:39，用户本人对麦克风）：运行 `.scratch/voice-qa/wake_mic_live.py`，用生产 helper 进入 wake 模式，用户说“OpenSky 打开报告”两次，两次都收到 `woke` 和 `text`（一次 `打開報告`、一次 `打开报告`）。真机麦克风链路可用。
+
+## 8. P0 收尾与工程卫生（2027-01-01）
+
+用户给出远端地址 `https://github.com/dreamfoxy/OpenSky` 后按清单继续：
+
+- **P0-1 建仓并推送（完成）**：`D:\06_项目\OpenSky-main` 执行 `git init -b main`，`git remote add origin https://github.com/dreamfoxy/OpenSky.git`，`git fetch origin main`（`d1248d4 Update README.md`）；本地工作树相对远端 main 为 27 个修改 + 27 个新增、无删除；提交 `81d247b Local voice, wake word, workflow triggers and P1 tools`（56 files, +4476/-49）后 `git push origin main` 成功（`d1248d4..81d247b  main -> main`），`git status` 干净。本地 git 身份设为 `dreamfoxy <dreamfoxy@users.noreply.github.com>`（仅本地 config）。
+- **`test_ci_gate.py` 冲突标记检查现在能跑了**（以前因无 `.git` 失败）：`pytest tests/test_ci_gate.py` 通过。
+- **工程卫生**：
+  - `.scratch` 从 142.6 MB 清到 1.6 MB（删掉遗留的 playwright/ruff 二进制与 coverage；`.scratch/pytest-tmp` 权限拒绝删不掉，`.scratch/` 已在 `.gitignore` 内，不影响提交）；
+  - `pyproject.toml` 的 dev extras 补上 `ruff==0.17.8`、`pytest-timeout==2.4.0`；
+  - `.gitignore` 补 `%USERPROFILE%/`（该目录子项 ACL 拒绝非管理员，`takeown` 失败，删不掉但不再被 git 看见）。
+- **P0-4 听写守护自启（完成）**：执行 `scripts\windows\dictation-autostart.cmd install`，已创建 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\OpenSky-DictationWatchdog.lnk`，目标 `D:\06_项目\OpenSky-main\scripts\windows\dictation-watchdog.cmd`；`opensky dictation status` 显示 `whisper: :8178 up`、`qwen3vl: :8686 up`。需下次登录后生效。
