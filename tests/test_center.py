@@ -137,8 +137,11 @@ def test_permissions_memory_workflows_and_history():
         assert (await http.get("/api/memory")).json()["facts"] == []
         flow = (await post("workflows/save", workflow=dict(name="A", steps=["b"]))).json()["id"]
         r = await post("workflows/run", id=flow)
-        assert r.status_code == 400 and "No OpenSky client" in r.json()["error"]
+        assert r.status_code == 200 and "run" in r.json()
+        assert hub.preview is not None  # no client: the step runs on the brain's own screen
         assert (await post("workflows/run")).json()["error"] == "invalid request"
+        await hub.runner.job  # let the step finish before the history below is checked
+        hub.store.clear_runs()  # the workflow's own attempts above
         hub.store.end_run(hub.store.start_run("x", source="you", mode="dry-run", provider="p"), "done")
         assert len((await http.get("/api/history")).json()["runs"]) == 1
         await post("history/clear")
@@ -164,14 +167,16 @@ def test_a_signed_webhook_starts_a_workflow():
         assert r.status_code == 401 and "signature" in r.json()["error"].lower()
         r = await http.post(url, content=body, headers=json_headers | {"X-OpenSky-Signature": "sha256=00"})
         assert r.status_code == 401
-        # A good signature gets past the door; there is no client to act, so the run is refused.
+        # A good signature gets past the door. With no client connected the step
+        # runs in the brain's own preview session, the same as a typed task.
         r = await http.post(url, content=body, headers=json_headers | {"X-OpenSky-Signature": good})
-        assert r.status_code == 400 and "No OpenSky client" in r.json()["error"]
+        assert r.status_code == 200 and "run" in r.json()
+        (row,) = hub.book.runs()
+        assert row["trigger"] == "webhook" and row["steps"] == ["Open report.pdf"]
         # A workflow without a webhook trigger is not a way in either.
         hub.book.save(dict(name="Plain", steps=["Open the sheet"]))
         r = await http.post("/api/trigger/plain", content=body, headers=json_headers | {"X-OpenSky-Signature": good})
         assert r.status_code == 404 and "no webhook" in r.json()["error"]
-        assert hub.book.runs() == []
 
     use(test)
 

@@ -429,3 +429,36 @@ def test_a_file_that_waits_too_long_is_skipped(book, tmp_path, monkeypatch):
 
     asyncio.run(go())
     assert s.texts == []
+
+
+def test_a_folder_picked_after_the_watcher_started_counts(tmp_path):
+    from opensky.files import FileDesk
+    from opensky.workflows import run_triggers
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    path = tmp_path / "files.json"
+    book = WorkflowBook(Store(":memory:"))
+    book.save(dict(name="Import", steps=["Open {file}"], trigger=dict(kind="file", folder=str(inbox))))
+    s = FakeSession()
+    desk = FileDesk(path)  # the watcher's own copy, with no folder yet
+
+    async def go():
+        runner = WorkflowRunner(book, lambda: s)
+        task = asyncio.create_task(run_triggers(book, runner, lambda _: None, desk, every_s=0.05))
+        try:
+            await asyncio.sleep(0.1)
+            FileDesk(path).allow(inbox)  # `opensky files allow` while the brain runs
+            (inbox / "a.pdf").write_text("x")
+            for _ in range(400):
+                if book.runs():
+                    break
+                await asyncio.sleep(0.05)
+            assert book.runs(), "the file trigger never saw the folder picked later"
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await runner.job
+
+    asyncio.run(go())
+    assert s.texts == ["Open a.pdf"]

@@ -65,6 +65,11 @@ class FileDesk:
         """Every folder a person picked for OpenSky."""
         return [Path(f) for f in self._data["folders"]]
 
+    def reload(self) -> None:
+        """Read the file again. The brain and the CLI each hold their own
+        FileDesk, so a folder picked in the CLI arrives here without a restart."""
+        self._data = self._load()
+
     def allow(self, folder: str | Path) -> Path:
         """Remember one folder. It must exist and be a folder."""
         p = Path(folder).expanduser()

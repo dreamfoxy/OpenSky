@@ -145,12 +145,14 @@
 - 本地 Qwen3VL-2B 把动作写成 `click 854 414 [left]`，解析器拒绝（不接受 `[left]`），6 轮都重复同一行直到 `max_turns`。
   拒绝原因已回给模型（`loop.py` 的 `feedback`），是模型能力问题。
 - **第 8 节是用 `--provider fake:demo` 跑的**（每步都会 `say` + `done`，秒级完成）：只验证了工作流的步骤顺序、`repeat` / `if`
-  分支和三种触发，**没有**验证失败重试（8.2）、审批和规则。另外工作流要连着客户端才能跑，没客户端时
-  `/api/workflows/run` 直接 400 `No OpenSky client is connected, so nothing can act`。
+  分支和三种触发，**没有**验证失败重试（8.2）、审批和规则。当时工作流没连客户端时 `/api/workflows/run` 直接 400
+  `No OpenSky client is connected, so nothing can act` —— **已修**：没有客户端时改在 brain 自己的会话里跑（和页面里输入任务一样，
+  干跑），见 `Hub.workflow_session()`；macOS/Windows 的 brain 能自己截屏，Linux 仍需先连客户端。`docs/CONTROL_CENTER.md` 已同步。
 - **文件触发看不到「运行中才允许的文件夹」**：`FileDesk` 在 brain 启动时把 `~/.opensky/files.json` 读进内存
   （`server/__init__.py` 里 `desk = FileDesk(...)`），所以 `opensky files allow` 之后再放的文件夹要重启 brain 才认，
-  之前日志是 `file trigger off: QA 文件触发 (the folder is not one you picked for OpenSky)`；Control Center 里也没有
-  文件授权的入口（`center/__init__.py` 没有 files 路由），只能靠 CLI。
+  之前日志是 `file trigger off: QA 文件触发 (the folder is not one you picked for OpenSky)` —— **已修**：`FileDesk.reload()`，
+  `run_triggers` 每轮检查前重读 `files.json`，运行中 `opensky files allow` 后下一轮（约 5 秒）就认，无需重启。
+  Control Center 里仍没有文件授权的入口（`center/__init__.py` 没有 files 路由），只能靠 CLI。
 - **issue 5 的排查脚本**：[scripts/loop_lag.py](../scripts/loop_lag.py)。`--demo` 自测通过（能看到 `time.sleep` 的调用栈）；
   用它对同一任务做了一次 6 轮 dry-run，**0 次 >0.4 s 的卡顿**（最长 0.0 s）。`--serve --center` 也跑过一轮：brain 挂着
   watchdog 起 Control Center、连 Windows 客户端、从页面发任务，80 s 里同样 0 次卡顿。也就是说那一次 `timeout`（第 3 条 run：

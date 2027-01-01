@@ -120,16 +120,25 @@ class Hub:
     @property
     def runner(self):
         if self._runner is None:
-            self._runner = WorkflowRunner(self.book, self.session)
+            self._runner = WorkflowRunner(self.book, self.workflow_session)
         return self._runner
 
     def session(self):
-        """The one connected client's session, for workflows and the mode switch."""
+        """The one connected client's session, for the mode switch."""
         if not self.sessions:
             raise ValueError("No OpenSky client is connected, so nothing can act")
         if len(self.sessions) > 1:
             raise ValueError("More than one client is connected. Close all but one")
         return next(iter(self.sessions))
+
+    def workflow_session(self):
+        """Where workflow steps run: the one connected client, else the brain's
+        own capture (a dry run), the same as a task typed in the Control Center."""
+        if self.sessions:
+            return self.session()
+        if self.preview is None:
+            self.preview = Session(self.cfg, task_ids=self.task_ids, store=self._store)
+        return self.preview
 
     def view(self):
         """The session the Control Center shows: the client's, else the preview."""

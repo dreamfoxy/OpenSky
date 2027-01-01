@@ -109,6 +109,17 @@ def test_the_picked_folders_are_remembered(tmp_path, desk, docs):
     assert FileDesk(tmp_path / "files.json").folders() == []
 
 
+def test_a_folder_picked_elsewhere_is_seen_after_a_reload(tmp_path, desk, docs):
+    # The brain holds its own FileDesk while `opensky files allow` writes the file.
+    brain = FileDesk(tmp_path / "files.json")
+    later = tmp_path / "later"
+    later.mkdir()
+    desk.allow(later)
+    assert [str(p) for p in brain.folders()] == [str(docs.resolve())]
+    brain.reload()
+    assert [str(p) for p in brain.folders()] == [str(docs.resolve()), str(later.resolve())]
+
+
 def live_agent(tmp_path, *, approve=True):
     """A LiveAgent with only the pieces the files tool needs."""
     import asyncio

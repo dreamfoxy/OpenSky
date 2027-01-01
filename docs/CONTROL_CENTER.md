@@ -16,7 +16,7 @@ One step per line, written like a request. `{month}` is a blank you fill in on e
 
 - Every step is a normal task: planned on the live screen, checked, with the same confirmations, rules and limits.
 - A step that fails is tried again (0 to 3 times). Then the run stops, and **Continue** picks up at that step. A step you stopped, a blocked app, a limit or a question is never retried.
-- A schedule runs at a time on chosen days, in local time. It needs OpenSky open, one client connected and nothing running. If it cannot start within 15 minutes it is skipped and listed with the reason; it never runs late.
+- A step runs on the one connected client. With no client connected it is a dry run on the brain's own screen, like a task typed in the page; on Linux connect a client first.- A schedule runs at a time on chosen days, in local time. It needs OpenSky open and nothing else running; with no client connected the steps are a dry run on the brain's own screen (macOS and Windows). If it cannot start within 15 minutes it is skipped and listed with the reason; it never runs late.
 - Nobody there to approve? The answer is no, and the run stops at that step.
 
 A step can also be a choice or a repeat:
@@ -26,7 +26,7 @@ A step can also be a choice or a repeat:
 
 A workflow may also start by itself:
 
-- **A new file arrives.** Pick a folder you allowed for OpenSky (`opensky files allow`) and a pattern such as `*.pdf`. A file left alone for 2 seconds starts the workflow once, and its name fills `{file}`.
+- **A new file arrives.** Pick a folder you allowed for OpenSky (`opensky files allow`) and a pattern such as `*.pdf`. A file left alone for 2 seconds starts the workflow once, and its name fills `{file}`. Allowing the folder takes effect the next time the brain checks, no restart needed.
 - **A signed webhook.** `POST http://127.0.0.1:8777/api/trigger/<workflow or id>` with a JSON body and the header `X-OpenSky-Signature: sha256=` plus the HMAC-SHA256 of the body, using the token the editor shows for that workflow. The signature is the only login this route has.
 
 A triggered run gets no extra rights: the same gate, rules and confirmations as any other step.

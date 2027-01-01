@@ -594,6 +594,8 @@ async def run_triggers(book: WorkflowBook, runner: WorkflowRunner, log, desk=Non
     watch = FileWatch()
     while True:
         try:
+            if desk is not None:
+                desk.reload()  # a folder picked with the CLI since the brain started
             scan_files(book, runner, log, watch, time.time(), desk)
         except Exception as exc:  # noqa: BLE001 - the watcher must not die
             log(f"file trigger check failed: {type(exc).__name__}")
