@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from typing import Any, AsyncIterator, Sequence
 
-from ..commands import quote
+from ..limits import quote
 from ..redact import redact_provider_text
 from ._http import sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec

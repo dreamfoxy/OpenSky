@@ -19,6 +19,7 @@ from . import __version__, budget
 from .config import SETTINGS_KEYS, Config, ConfigError, load_config, split_spec
 from .policy import Policy, foreground_app
 from .store import Store, recall
+from .vendors import key_vendor as _key_vendor  # re-exported: tests import it from here
 
 DEFAULT_PING_MODELS = {
     "openai": "openai:gpt-6-luna",
@@ -61,47 +62,6 @@ def _config_from_args(args) -> Config:
         cfg.exclude_bundle_ids = list(cfg.exclude_bundle_ids) + list(args.exclude_app)
     _apply_key_envs(cfg, getattr(args, "key_env", None))
     return cfg
-
-
-def _key_vendor(spec: str) -> str | None:
-    """The vendor whose key a spec needs (None = no key needed)."""
-    vendor, rest = split_spec(spec)
-    if vendor in {
-        "local",
-        "heuristic",
-        "none",
-        "fake",
-        "nemotron",
-        "ollama",
-        "lmstudio",
-        "vllm",
-        "openai-compatible",
-        "whisper-local",
-        "chatgpt",
-        "codex",
-        "parakeet",
-        "canary",
-        "whisper",
-    }:
-        return None
-    if vendor == "structured":
-        return _key_vendor(rest)
-    if vendor in {"jev", "typesafe"} and rest.startswith("openrouter:"):
-        return "openrouter"
-    return {
-        "openai-decisions": "openai",
-        "decisions": "openai",
-        "jev": "typesafe",
-        "claude": "anthropic",
-        "google": "gemini",
-        "gemini-live": "gemini",
-        "gemini-computer-use": "gemini",
-        "openai-responses": "openai",
-        "openai-realtime": "openai",
-        "realtime": "openai",
-        "qwen": "dashscope",
-        "qwen-omni": "dashscope",
-    }.get(vendor, vendor)
 
 
 def _vendor_has_key(cfg: Config, spec: str) -> bool:

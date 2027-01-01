@@ -59,11 +59,14 @@ HEADERS = {
 }
 
 
+_CLOSE_ERRORS = (WebSocketDisconnect, OSError, RuntimeError)
+
+
 async def _close_quietly(ws: WebSocket, code: int = 1000) -> None:
     """Close a Control Center websocket the page may already have dropped (a
     reload or a closed tab): starlette raises WebSocketDisconnect then, and
     the traceback is noise the user cannot act on."""
-    with contextlib.suppress(WebSocketDisconnect, OSError, RuntimeError):
+    with contextlib.suppress(*_CLOSE_ERRORS):
         await ws.close(code=code)
 
 
@@ -184,7 +187,7 @@ class Center:
         except WebSocketDisconnect:
             return
         except OSError:
-            with contextlib.suppress(WebSocketDisconnect, OSError, RuntimeError):
+            with contextlib.suppress(*_CLOSE_ERRORS):
                 await ws.send_text("error runtime")
         finally:
             if ws.application_state.name == "CONNECTED" and ws.client_state.name == "CONNECTED":
@@ -423,12 +426,12 @@ class Center:
 
     # -------------------------------------------------------------- settings
     async def settings(self, _data):
-        from ..cli import _key_vendor
+        from ..vendors import key_vendor
 
         cfg = self.hub.cfg
         keys = {}
         for spec in [cfg.provider, cfg.decider, cfg.stt, *cfg.fallback_providers]:
-            vendor = _key_vendor(spec)
+            vendor = key_vendor(spec)
             if vendor:
                 names = cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
                 keys[vendor] = dict(env=cfg.api_key_source(vendor) or names[0], found=cfg.api_key(vendor) is not None)

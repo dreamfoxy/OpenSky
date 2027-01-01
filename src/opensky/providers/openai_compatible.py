@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import AsyncIterator, Sequence
 from urllib.parse import urlsplit
 
-from ..commands import model_space
+from ..limits import model_space
 from ..config import _is_loopback
 from ..redact import redact_provider_text
 from ._http import sse_json

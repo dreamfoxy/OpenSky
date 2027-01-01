@@ -16,7 +16,7 @@ import sys
 from typing import Any, AsyncIterator, Mapping, Sequence
 
 from ..act.keys import normalize_key
-from ..commands import MAX_TYPE_CHARS, MAX_WAIT_MS
+from ..limits import MAX_TYPE_CHARS, MAX_WAIT_MS
 from ._http import sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 from .gemini import _drop_thinking_for_retry, default_thinking

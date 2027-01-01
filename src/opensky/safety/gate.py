@@ -69,11 +69,11 @@ from ..commands import (
     element_dialog,
     element_name,
     element_names,
-    quote,
 )
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
 from ..decide.local import BACKS_OUT, LocalDecider, normalize, readings, risky
+from ..limits import quote
 from ..platforms import resolve_platform
 from ..types import Frame
 from .terminal import ask_line

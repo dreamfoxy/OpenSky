@@ -66,6 +66,18 @@ def test_the_gate_does_not_depend_on_a_model_adapter_or_the_planner():
     assert _offenders("safety", ("providers", "brain")) == []
 
 
+def test_model_adapters_do_not_import_the_command_parser():
+    """An adapter only reads a vendor's replies. The limits and `quote` it
+    needs are in `limits.py`, so it never has to touch the parser."""
+    assert _offenders("providers", ("commands",)) == []
+
+
+def test_the_control_center_does_not_import_the_command_line():
+    """The page asks `vendors.key_vendor` directly; importing `cli` for a
+    private helper would drag every argparse flag into the server."""
+    assert _offenders("center", ("cli",)) == []
+
+
 def test_the_import_graph_helper_reads_relative_imports():
     """Guard the guard: a relative `from ..server import` must be seen."""
     path = SRC / "brain" / "loop.py"

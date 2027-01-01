@@ -40,6 +40,8 @@ from typing import Any, Union
 
 from . import draw
 from .act.keys import MODIFIERS, normalize_key, parse_combo
+from .limits import MAX_TYPE_CHARS, MAX_WAIT_MS, NORM1000, PIXELS, quote  # re-exported for callers
+from .limits import model_space as model_space  # re-exported for callers
 from .open_links import link_error
 
 # Every drawing verb (draw.py); the `ink ` prefix takes any of them.
@@ -108,20 +110,12 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight", "copy"}
 # it is listed here.
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
 STRING_VERBS = {"type", "say", "done", "note", "point", "open"}
-MAX_WAIT_MS = 10_000
 MIN_COPY_PX = 8  # copy X Y W H: smaller than this is a slip, not a picture
-MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
 MAX_OPEN_CHARS = 200
 MAX_LABEL_CHARS = 120
 MAX_ELEMENT_ID = 100_000
 _ELEMENT = re.compile(r"#(\d{1,6})\b(.*)$", re.S)
-
-
-def quote(text: str) -> str:
-    """Double-quoted, with the escapes `_unquote` (and the Swift parser) read."""
-    s = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
-    return f'"{s}"'
 
 
 NAME_KEYS = ("title", "label", "placeholder", "help", "id")
@@ -560,7 +554,6 @@ def parse_line(
 # validated on the grid, then converted to the frame's pixels (the whole
 # display or the app crop, whichever the frame is) and rewritten, so the
 # safety gate, the logs and the client only ever see pixels.
-PIXELS, NORM1000 = "pixels", "norm1000"
 COORDINATE_SPACES = (PIXELS, NORM1000)
 GRID = 1000
 
@@ -703,13 +696,3 @@ def coordinate_space(provider, override: str | None = None) -> str:
         return override
     space = getattr(provider, "coordinate_space", PIXELS)
     return space if space in COORDINATE_SPACES else PIXELS
-
-
-def model_space(model: str) -> str:
-    """Convention by model id, for adapters that serve many vendors' models."""
-    model = model.lower()
-    # Qwen3-VL uses relative coordinates. Qwen2.5-VL uses pixels.
-    name = model.rsplit("/", 1)[-1]
-    if re.match(r"qwen3-vl(?:$|[:-])", name):
-        return NORM1000
-    return NORM1000 if "gemini" in model else PIXELS

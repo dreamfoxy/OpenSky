@@ -343,8 +343,19 @@ def test_a_dictation_page_that_is_already_gone_closes_without_a_traceback():
 
     from opensky.center import _close_quietly
 
+    seen = []
+
     class Gone:
         async def close(self, code=1000):
+            seen.append(code)
             raise WebSocketDisconnect(code=1006)
 
-    asyncio.run(_close_quietly(Gone()))
+    asyncio.run(_close_quietly(Gone(), 1008))
+    assert seen == [1008]
+
+
+def test_a_page_that_is_gone_while_an_error_is_sent_stays_quiet():
+    from opensky.center import _CLOSE_ERRORS
+
+    for error in (OSError(), RuntimeError()):
+        assert isinstance(error, _CLOSE_ERRORS)
