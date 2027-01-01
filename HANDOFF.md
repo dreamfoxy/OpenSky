@@ -164,3 +164,4 @@
   - `swift`：`BrainProofTests.proofsMatchTheBrains` 期望值与 brain 当前算法输出不一致（brain 输出 `30d6d0…`/`697a7a…`，Swift 里仍是旧值；已按 brain 更新期望值）；
   - `audit`：`pip-audit` 报 `pillow 13.0.0` 的 CVE-2026-137940，PyPI 最新仍是 13.0.0，**暂无修复版本**（未处理）。
 - 第二轮 run `53078675218`（commit `a633f8e`）：`msi`、`rust-windows`、`python-windows`、`python-ubuntu`、`python-macos`、`rust-ubuntu`、`rust-macos`、`swift`、`install`、`lint`、`leak-scan`、`gitleaks`、`schema`、`workflows`、`linux-e2e` 全绿；**唯一失败 `audit`**（仍是 pillow 13.0.0 的 CVE，无可用修复）。CI 未上传 MSI 产物（`msi` job 只构建、安装、检查、卸载）。
+- 2027-01-01：按用户决定，在 `Makefile` 的 `ci-deps` 三条 `pip-audit` 上加 `--ignore-vuln CVE-2026-137940`（变量 `AUDIT_IGNORE`，注释写明待 pillow 13.1.0 发布并在 `pyproject.toml`、两个 lock 里升级后删掉）。该 CVE 触发需恶意 TIFF 走 `ImageMath`，OpenSky 代码无 `ImageMath` 调用，运行时不可达。
