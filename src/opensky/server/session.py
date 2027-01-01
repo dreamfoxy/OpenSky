@@ -170,6 +170,7 @@ def _point(value):
         return None
     return {"x": float(x), "y": float(y)}
 
+
 def failure_message(result) -> str:
     """What the user sees when a planned task ends without `done`: the
     status in plain words, plus the error when there is one (keys scrubbed,
