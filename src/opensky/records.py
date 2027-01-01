@@ -117,6 +117,12 @@ def cmd_workflows(args, _cfg, store) -> int:
     elif args.workflows_cmd == "export":
         keep = ("name", "steps", "retries", "schedule", "defaults")
         print(json.dumps([{k: w[k] for k in keep} for w in book.all()], ensure_ascii=False, indent=2))
+    elif args.workflows_cmd == "record":
+        from .record import from_latest, from_run
+
+        spec = from_run(store, args.run, args.name) if args.run else from_latest(store, args.name)
+        book.save(spec)
+        print(f"saved {spec['name']} ({len(spec['steps'])} steps)")
     elif args.workflows_cmd == "run":
         from .mcp import Bridge
 
@@ -173,5 +179,8 @@ def add_parsers(sub) -> None:
     wr.add_argument("name")
     wr.add_argument("--set", action="append", metavar="NAME=VALUE", help="fill in a {NAME} blank")
     ws.add_parser("import", help="add workflows from a JSON file").add_argument("file")
+    wre = ws.add_parser("record", help="turn what a finished task did into a workflow")
+    wre.add_argument("run", type=int, nargs="?", help="task number; omit for the newest task that did something")
+    wre.add_argument("--name", help="workflow name (default: the task's title)")
     ws.add_parser("export", help="print every workflow as JSON")
     w.set_defaults(func=cmd_workflows)

@@ -90,3 +90,22 @@ def test_valid_values_still_load(tmp_path):
         False,
         ["com.apple.Safari"],
     )
+
+
+def test_browser_port_is_a_toml_field(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENSKY_BROWSER_PORT", raising=False)
+    assert load_config(write(tmp_path, "")).browser_port == 9222
+    assert load_config(write(tmp_path, "browser_port = 9333\n")).browser_port == 9333
+    monkeypatch.setenv("OPENSKY_BROWSER_PORT", "9444")
+    assert load_config(write(tmp_path, "browser_port = 9333\n")).browser_port == 9444
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["browser_port = 0", "browser_port = -1", "browser_port = 65536", 'browser_port = "9222"', "browser_port = true"],
+)
+def test_browser_port_must_be_a_real_port(tmp_path, line):
+    # A quoted or boolean value is refused where it is written, not when a
+    # page is first read.
+    with pytest.raises(ValueError, match="browser_port"):
+        load_config(write(tmp_path, line + "\n"))

@@ -67,6 +67,153 @@ const MODES = { "dry-run": "Dry run: plans and shows, clicks nothing", backgroun
   drive: "Drive: uses your mouse and keyboard", guide: "Guide: shows you how, never clicks" };
 
 /* ---------------------------------------------------------------- pages */
+// The microphone belongs to a local helper; audio goes only to this machine's Whisper server.
+// Dictation can edit the draft, never submit a task or answer a confirmation; the
+// box below lets the words start the task the way pressing Run would.
+let releaseSpeech = null;
+addEventListener("pagehide", () => releaseSpeech?.());
+
+function windowsVoice(input, go) {
+  const hint = h("span", { class: "voice-status", role: "status", "aria-live": "polite" });
+  const toggle = h("button", { type: "button", class: "voice-key" });
+  const mic = h("button", { type: "button", class: "voice-mic" });
+  const wake = h("button", { type: "button", class: "voice-key" });
+  const auto = h("input", { type: "checkbox" });
+  const panel = h("div", { class: "voice-panel" }, mic, toggle, wake, h("label", { class: "inline" }, auto, "识别完直接 Run"), hint);
+  let socket = null, mode = "off", keys = "", note = "";
+  let signalNote = "";
+  let wakeWanted = false, sendWhenIdle = false;
+  const signalNotes = {
+    TooNoisy: "环境噪声较大，请靠近麦克风或降低噪声。",
+    NoSignal: "没有收到麦克风声音，请检查 Windows 默认输入设备。",
+    TooLoud: "麦克风声音过大，请稍远一点并降低输入音量。",
+    TooSoft: "麦克风声音太小，请靠近麦克风或提高输入音量。",
+    TooFast: "语速太快，请稍慢一点再说。",
+    TooSlow: "可以按平常语速连续说话。",
+  };
+  const blocked = () => ["connecting", "listening", "hold", "finishing"].includes(mode);
+  function render() {
+    const recording = mode === "listening" || mode === "hold";
+    panel.hidden = !!state?.busy;
+    panel.classList.toggle("recording", recording || mode === "wake");
+    go.disabled = blocked();
+    mic.disabled = mode === "connecting" || mode === "finishing";
+    mic.textContent = recording ? "■ 停止听写" : "🎙 中文听写";
+    mic.setAttribute("aria-pressed", String(recording));
+    toggle.textContent = socket ? "关闭语音和快捷键" : "启用全局 F8 / F9";
+    wake.textContent = wakeWanted ? "关闭唤醒词“OpenSky”" : "启用唤醒词“OpenSky”";
+    wake.setAttribute("aria-pressed", String(mode === "wake"));
+    wake.disabled = mode === "connecting" || mode === "finishing";
+    const labels = {
+      off: "本地 Whisper 中文识别 · 听写时启用全局快捷键 · 确认后点 Run",
+      connecting: "正在连接本地 Whisper…",
+      idle: "麦克风已关 · " + keys,
+      hold: "正在听写 · 松开 F8 结束",
+      listening: "正在连续听写 · 按 Esc 停止",
+      wake: "本机监听唤醒词 · 说“OpenSky”后接指令 · 按 Esc 停止",
+      finishing: "正在处理最后一句…",
+    };
+    hint.textContent = mode === "idle" ? labels.idle + (note ? " · " + note : "") : note || labels[mode];
+  }
+  function close(message = "") {
+    const old = socket;
+    socket = null;
+    old?.close();
+    mode = "off";
+    note = message;
+    signalNote = "";
+    wakeWanted = false;
+    sendWhenIdle = false;
+    render();
+  }
+  function connect(start) {
+    mode = "connecting";
+    note = "";
+    signalNote = "";
+    const ws = socket = new WebSocket("ws://" + location.host + "/dictation");
+    render();
+    ws.onopen = () => { if (socket === ws) ws.send("Bearer " + token); };
+    ws.onclose = () => {
+      if (socket === ws) close("听写已断开，请重新启用。");
+    };
+    ws.onmessage = ({ data }) => {
+      if (ws !== socket || !panel.isConnected || state?.busy) return;
+      if (data.startsWith("error ")) {
+        const errors = {
+          engine: "无法加载本地听写组件。请确认 OpenSky 的语音依赖已安装。",
+          runtime: "无法启动本地听写。请确认 OpenSky 安装完整。",
+          busy: "任务正在运行或其他页面已启用听写。",
+          device: "无法录音，请检查 Windows 默认麦克风和麦克风权限。",
+          stt: "无法连接本地语音识别服务。请确认 faster-whisper（127.0.0.1:8178）已启动。",
+          timeout: "听写响应超时，麦克风已关闭。",
+        };
+        return close(errors[data.slice(6)] || "听写出错，请重新启用。");
+      }
+      if (data.startsWith("ready ")) {
+        keys = (data.includes("8") ? "按住 F8 说话" : "F8 被占用") + " · " +
+          (data.includes("9") ? "F9 连续听写" : "F9 被占用");
+        mode = start ? "connecting" : "idle";
+        if (wakeWanted) ws.send("wake");
+        else if (start) ws.send("start");
+      } else if (data.startsWith("text ")) {
+        const words = data.slice(5);
+        const a = input.selectionStart, b = input.selectionEnd;
+        if (input.value.length - (b - a) + words.length > input.maxLength) {
+          return close("任务文字超过 4000 字符，请先缩短内容。");
+        }
+        input.setRangeText(words, a, b, "end");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        if (auto.checked) sendWhenIdle = true;
+        note = "";
+        signalNote = "";
+      } else if (data.startsWith("signal ")) {
+        signalNote = signalNotes[data.slice(7)] || "麦克风环境有变化，请检查 Windows 默认输入设备。";
+        note = signalNote;
+      } else if (data === "empty") {
+        note = signalNote || "没有识别到语音，请重试。";
+      } else if (data === "woke") {
+        note = "听到唤醒词，请说指令…";
+      } else if (["idle", "listening", "hold", "wake", "finishing"].includes(data)) {
+        mode = data;
+        if (mode !== "idle") {
+          note = "";
+          signalNote = "";
+        }
+      }
+      render();
+      if (data === "idle" && sendWhenIdle) {
+        sendWhenIdle = false;
+        if (!go.disabled && input.value.trim()) go.click();
+      }
+    };
+  }
+  mic.onclick = () => {
+    if (!socket) return connect(true);
+    const start = mode === "idle";
+    mode = start ? "connecting" : "finishing";
+    note = "";
+    signalNote = "";
+    render();
+    socket.send(start ? "start" : "stop");
+  };
+  wake.onclick = () => {
+    if (!socket) {
+      wakeWanted = true;
+      return connect(false);
+    }
+    wakeWanted = !wakeWanted;
+    socket.send(wakeWanted ? "wake" : "stop");
+    render();
+  };
+  toggle.onclick = () => socket ? close() : connect(false);
+  releaseSpeech = () => close();
+  render();
+  return { panel, blocked, busy() {
+    if (state.busy && socket) close();
+    panel.hidden = state.busy;
+  } };
+}
+
 const views = {
   async home() {
     const input = h("input", { placeholder: "What should OpenSky do?", "aria-label": "Task", maxLength: 4000, autocomplete: "off" });
@@ -74,15 +221,22 @@ const views = {
     const stop = h("button", { class: "stop", type: "button", hidden: true, onclick: act(() => api("stop", {}), "Stopped") }, "Stop");
     const mode = h("select", { "aria-label": "Mode", hidden: true, onchange: act(() => api("mode", { mode: mode.value })) });
     const status = h("div", { class: "status" });
+    const voice = state?.windows_dictation ? windowsVoice(input, go) : null;
     const screen = h("div", { class: "screen" });
     const now = h("div");
     const recent = h("div");
     put(page, h("h1", {}, "Your AI. Your Desktop. Your Freedom."),
-      h("form", { class: "ask", onsubmit: act(async () => { await api("run", { text: input.value }); input.value = ""; await poll(); }) }, input, go, stop),
+      h("form", { class: "ask", onsubmit: act(async () => {
+        if (voice?.blocked()) return;
+        releaseSpeech?.();
+        await api("run", { text: input.value }); input.value = ""; await poll();
+      }) }, input, go, stop),
+      voice?.panel,
       h("div", { class: "row" }, status, mode),
       h("div", { class: "live" }, screen, now), recent);
     let modesShown = "";
     live = () => {
+      voice?.busy();
       const c = state.client;
       go.hidden = state.busy; stop.hidden = !state.busy; input.disabled = state.busy;
       const dot = h("span", { class: "dot " + (state.question ? "wait" : c ? "on" : "") });
@@ -137,7 +291,8 @@ const views = {
       h("button", { class: "main", onclick: () => views.workflows({}) }, "New workflow"), h("h2", {}),
       data.workflows.length ? h("ul", { class: "list" }, data.workflows.map((w) => h("li", {},
         h("div", { class: "grow" }, h("strong", {}, w.name), h("div", { class: "small soft" },
-          `${w.steps.length} ${w.steps.length === 1 ? "step" : "steps"}${w.next_due ? ", next " + when(w.next_due) : ""}`)),
+          `${w.steps.length} ${w.steps.length === 1 ? "step" : "steps"}${w.next_due ? ", next " + when(w.next_due) : ""}${
+            w.trigger ? (w.trigger.kind === "file" ? ", when a file arrives" : ", by a signed webhook") : ""}`)),
         h("button", { class: "main", onclick: act(() => runWorkflow(w)) }, "Run"),
         h("button", { class: "plain", onclick: () => views.workflows(w) }, "Edit"))))
         : h("p", { class: "empty" }, "No workflows yet. Write one here, or open History and save a task that went well."),
@@ -242,7 +397,7 @@ function runList(runs) {
   return h("ul", { class: "list" }, runs.map((r) => h("li", {},
     h("div", { class: "grow" }, r.title, r.summary ? h("div", { class: "small soft" }, r.summary) : null),
     badge(r.status), h("span", { class: "side num" }, when(r.started)),
-    r.status === "done" && r.provider !== "instant" ? h("button", { class: "plain", onclick: () => { location.hash = "workflows"; pendingEdit = { name: r.title.slice(0, 80), steps: [r.title] }; } }, "Save as workflow") : null)));
+    r.status === "done" && r.provider !== "instant" ? h("button", { class: "plain", onclick: act(async () => { const { workflow } = await api("workflows/record", { id: r.id }); pendingEdit = workflow; location.hash = "workflows"; }) }, "Save as workflow") : null)));
 }
 
 let pendingEdit;
@@ -263,11 +418,25 @@ function editWorkflow(w, data) {
     blanks.names = names;
   };
   steps.addEventListener("input", drawBlanks); drawBlanks();
+  const kind = (w.trigger && w.trigger.kind) || "";
+  const triggerSel = h("select", { id: "wf-trigger", onchange: () => drawTrigger() },
+    [["", "When I run it"], ["file", "When a new file arrives"], ["webhook", "When another program calls a webhook"]].map(([v, t]) => h("option", { value: v, selected: v === kind }, t)));
+  const folder = h("input", { value: w.trigger?.folder || "", placeholder: "C:\\Users\\me\\Documents\\Inbox", "aria-label": "Folder" });
+  const pattern = h("input", { value: w.trigger?.pattern || "*", placeholder: "*.pdf", "aria-label": "File pattern" });
+  const tokenBox = h("input", { value: w.trigger?.token || "", readOnly: true, "aria-label": "Signing token" });
+  const fileBox = h("div", {}, h("div", { class: "row" }, folder, pattern),
+    h("p", { class: "hint" }, "Only a folder you picked for OpenSky, and the files directly in it. The file name fills {file}."));
+  const hookBox = h("div", {}, h("label", {}, "Signing token"), tokenBox,
+    h("p", { class: "hint" }, `Another program POSTs JSON to /api/trigger/${w.id ?? "…"} with the header X-OpenSky-Signature: sha256= followed by the HMAC-SHA256 of the body with this token. The run gets no extra rights.`));
+  const drawTrigger = () => { fileBox.hidden = triggerSel.value !== "file"; hookBox.hidden = triggerSel.value !== "webhook"; };
+  drawTrigger();
   put(page, h("h1", {}, w.id ? "Edit workflow" : "New workflow"),
     h("form", { onsubmit: act(async () => {
+      const trigger = triggerSel.value === "file" ? { kind: "file", folder: folder.value, pattern: pattern.value || "*" }
+        : triggerSel.value === "webhook" ? { kind: "webhook", ...(tokenBox.value ? { token: tokenBox.value } : {}) } : null;
       const workflow = { name: name.value, steps: steps.value.split("\n"), retries: Number(retries.value),
         schedule: timed.checked ? { at: at.value, days: days.filter((d) => d.checked).map((d) => d.value) } : null,
-        defaults: Object.fromEntries(blanks.names.filter((n) => defaults[n]).map((n) => [n, defaults[n]])) };
+        defaults: Object.fromEntries(blanks.names.filter((n) => defaults[n]).map((n) => [n, defaults[n]])), trigger };
       await api("workflows/save", { id: w.id, workflow }); await views.workflows();
     }, "Saved") },
       h("label", { htmlFor: "wf-name" }, "Name"), name,
@@ -275,6 +444,7 @@ function editWorkflow(w, data) {
       h("p", { class: "hint" }, "Write {month} or any name in braces for a value you fill in on each run."), blanks,
       h("label", { htmlFor: "wf-retries" }, "When a step does not finish"), retries,
       h("p", {}, h("label", { class: "inline" }, timed, "Run on a schedule")), when_,
+      h("label", { htmlFor: "wf-trigger" }, "Also start it"), triggerSel, fileBox, hookBox,
       h("p", { class: "row" }, h("button", { class: "main" }, "Save"), h("button", { type: "button", onclick: () => views.workflows() }, "Cancel"),
         w.id ? h("button", { type: "button", class: "stop", onclick: act(async () => {
           if (!confirm(`Delete ${w.name}?`)) return;
@@ -350,12 +520,14 @@ async function poll() {
 }
 
 function signedOut() {
+  releaseSpeech?.(); releaseSpeech = null;
   token = null; keep(KEY, null); live = null; $("nav").hidden = true; $("question").hidden = true;
   put(page, h("h1", {}, "Open this page from OpenSky"),
     h("p", { class: "lead" }, "Run opensky start, or press Enter in the terminal where OpenSky is running. It prints a link that signs you in once."));
 }
 
 async function route() {
+  releaseSpeech?.(); releaseSpeech = null;
   if (!token) return signedOut();
   const name = views[location.hash.slice(1)] ? location.hash.slice(1) : "home";
   $("nav").hidden = false;

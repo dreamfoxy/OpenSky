@@ -23,12 +23,13 @@ import tempfile
 from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 
-from websockets.asyncio.server import serve as listen
+from websockets.asyncio.server import ServerConnection, serve as listen
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
+from websockets.protocol import CONNECTING
 
 from ..policy import Policy
 from ..store import Store
-from ..workflows import WorkflowBook, WorkflowRunner, run_schedule
+from ..workflows import WorkflowBook, WorkflowRunner, run_schedule, run_triggers
 from .approvals import ApprovalDesk
 from .dispatch import DryRunOnly, MissingKey
 from .session import Session
@@ -350,28 +351,30 @@ def ws_logger() -> logging.Logger:
 async def control_center(hub, port, pinned, on_ready):
     """The Control Center's web server and the workflow schedule, for the
     life of the brain. Loopback only, whatever --host says."""
-    import uvicorn
-
     from ..center import Center
+    from ..center.http import create_server
 
     hub.store.close_stale_runs()
     hub.store.prune()
     center = Center(hub, port, pinned)
     # Bound here, so a port in use is a plain error before the brain says it is ready.
     sock = socket.create_server(("127.0.0.1", port))
-    server = uvicorn.Server(
-        uvicorn.Config(center.app(), log_level="warning", access_log=False, lifespan="off", timeout_graceful_shutdown=2)
-    )
+    server = create_server(center.app())
     server.install_signal_handlers = lambda: None  # type: ignore[attr-defined]
     web = asyncio.create_task(server._serve([sock]))  # serve() would take over Ctrl+C
     schedule = asyncio.create_task(run_schedule(hub.book, hub.runner, lambda line: print(line, flush=True)))
+    from ..files import FileDesk
+
+    desk = FileDesk(Path(hub.cfg.data_dir) / "files.json") if getattr(hub.cfg, "data_dir", "") else None
+    triggers = asyncio.create_task(run_triggers(hub.book, hub.runner, lambda line: print(line, flush=True), desk))
     try:
         on_ready(center)
         yield center
     finally:
         schedule.cancel()
+        triggers.cancel()
         server.should_exit = True
-        await asyncio.gather(schedule, web, return_exceptions=True)
+        await asyncio.gather(schedule, triggers, web, return_exceptions=True)
 
 
 async def serve(host, port, cfg, *, center_port=None, pinned=None, on_center=lambda center: None):
@@ -392,8 +395,80 @@ async def serve(host, port, cfg, *, center_port=None, pinned=None, on_center=lam
         await hub.close()
 
 
+if sys.platform == "win32":
+
+    class _WindowsServerConnection(ServerConnection):
+        """Close Windows Proactor connections after their frames have drained.
+
+        Disabling websockets' immediate half-close drains a close frame before
+        the full close, since Proactor can lose the peer's EOF when its
+        overlapped read is re-armed at the same moment. An unfinished handshake
+        with no response bytes gets a delayed reset so the peer's pending read
+        completes reliably. Proactor's `shutdown(SHUT_RDWR)` in
+        `_call_connection_lost` raises WinError 10022 if the peer closed first,
+        aborting before the socket is closed and the server detaches. Closing
+        the raw socket in `connection_lost` lets stdlib's cleanup finish.
+        """
+
+        _close_delay = 0.05
+
+        def connection_made(self, transport):
+            self._close_scheduled = False
+
+            def graceful_abort():
+                # websockets calls abort() after a rejected handshake. On
+                # Windows Proactor, abort() resets the socket and the peer's
+                # overlapped read can fail with WinError 64 instead of seeing
+                # EOF. A normal close after the write drains avoids the reset.
+                if self._close_scheduled:
+                    return
+                if transport._write_fut is not None or transport._buffer:
+                    self.loop.call_later(self._close_delay, transport.close)
+                else:
+                    transport.close()
+
+            transport.abort = graceful_abort
+            super().connection_made(transport)
+
+        def _reset_transport(self, transport):
+            sock = getattr(transport, "_sock", None)
+            try:
+                if sock is not None and sock.fileno() != -1:
+                    sock.setsockopt(
+                        socket.SOL_SOCKET,
+                        socket.SO_LINGER,
+                        struct.pack("hh", 1, 0),
+                    )
+            finally:
+                transport.close()
+
+        def send_data(self):
+            for data in self.protocol.data_to_send():
+                if data:
+                    self.transport.write(data)
+                elif not self._close_scheduled:
+                    self._close_scheduled = True
+                    if (
+                        self.protocol.state is CONNECTING
+                        and self.transport._write_fut is None
+                        and not self.transport._buffer
+                    ):
+                        self.loop.call_later(self._close_delay, self._reset_transport, self.transport)
+                    else:
+                        self.loop.call_later(self._close_delay, self.transport.close)
+
+        def connection_lost(self, exc):
+            super().connection_lost(exc)
+            sock = getattr(self.transport, "_sock", None)
+            if sock is not None and sock.fileno() != -1:
+                sock.close()
+
+
 async def _serve(hub, host, port, path, extra):
-    async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
+    kwargs = {"max_size": 8 << 20, "origins": [None], "logger": ws_logger()}
+    if sys.platform == "win32":
+        kwargs["create_connection"] = _WindowsServerConnection
+    async with listen(hub.websocket, host, port, **kwargs):
         if sys.platform == "win32":
             control = await _start_windows_control(hub, path)
         else:

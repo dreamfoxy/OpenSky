@@ -553,12 +553,21 @@ def test_port_probes_do_not_log_handshake_tracebacks(monkeypatch):
 
             async def send(data: bytes) -> None:
                 reader, writer = await asyncio.open_connection("127.0.0.1", port)
-                if data:
-                    writer.write(data)
-                    await writer.drain()
-                    await reader.read(100)
-                writer.close()
-                await writer.wait_closed()
+                try:
+                    if data:
+                        writer.write(data)
+                        await writer.drain()
+                        await reader.read(100)
+                except ConnectionResetError:
+                    # Windows Proactor can report the server's close of a
+                    # malformed request as ERROR_NETNAME_DELETED, not EOF.
+                    pass
+                finally:
+                    writer.close()
+                try:
+                    await writer.wait_closed()
+                except ConnectionResetError:
+                    pass
 
             await send(b"")  # BrainProcess.listening: connect, close
             await send(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")

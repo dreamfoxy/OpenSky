@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from loopback_http import let_peer_close_first
 from opensky.update import FEED_REPO as REPO  # the one place the feed repo is named
 
 MANIFEST = "opensky-update.json"
@@ -137,6 +138,15 @@ class FakeGitHub:
             def log_message(self, *a):  # quiet
                 pass
 
+            def handle_one_request(self):
+                # A client that resets its loopback connection after reading the
+                # reply (Windows) is a normal end of the test, not an error:
+                # stdlib would print a traceback to stderr for it.
+                try:
+                    super().handle_one_request()
+                except ConnectionError:
+                    self.close_connection = True
+
             def do_GET(self):
                 n = int(self.headers.get("Content-Length") or 0)
                 outer.requests.append(("GET", self.path, dict(self.headers.items()), n))
@@ -154,6 +164,7 @@ class FakeGitHub:
                         self.send_header("Location", outer.redirects[name])
                         self.send_header("Content-Length", "0")
                         self.end_headers()
+                        let_peer_close_first(self)
                         return
                     f = outer.root / tag / name
                     if "/" not in name and ".." not in tag and f.is_file():
@@ -166,6 +177,7 @@ class FakeGitHub:
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+                let_peer_close_first(self)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True

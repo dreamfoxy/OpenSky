@@ -260,6 +260,10 @@ class Config:
     # ws:// to a host that is not this Mac is refused unless this is set.
     dexter_allow_cleartext: bool = False
 
+    # browser by structure (browser.py). The DevTools port of the browser the
+    # user started with --remote-debugging-port=9222; loopback only.
+    browser_port: int = 9222
+
     # voice
     stt: str = "openai:gpt-4o-mini-transcribe"  # "whisper-local" keeps the audio on this Mac
     # Spoken language as an ISO 639-1 code ("es", "fr", "pt-BR" -> "pt"); ""
@@ -321,19 +325,26 @@ class Config:
     key_envs: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_KEY_ENVS.items()})
     base_urls: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BASE_URLS))
 
-    # ---- secrets (never stored, read from env at call time) ----
+    # ---- secrets (never stored in config, read from env, else the OS store) ----
     def api_key(self, vendor: str) -> str | None:
         for name in self.key_envs.get(vendor, []):
             value = os.environ.get(name)
             if value:
                 return value
-        return None
+        from . import keysafe
+
+        return keysafe.load(vendor)
 
     def api_key_source(self, vendor: str) -> str | None:
-        """Name of the env var that supplies the key (never the value)."""
+        """Name of the env var that supplies the key (never the value), or
+        the operating system store that has it saved."""
         for name in self.key_envs.get(vendor, []):
             if os.environ.get(name):
                 return name
+        from . import keysafe
+
+        if keysafe.load(vendor):
+            return f"{keysafe.label()} (saved key)"
         return None
 
     def base_url(self, vendor: str) -> str:
@@ -588,6 +599,11 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
             f"stt_early must be auto, on or off, not {cfg.stt_early!r} (check OPENSKY_STT_EARLY or the config file)"
         )
     cfg.stt_early = early
+    if not 1 <= cfg.browser_port <= 65535:
+        raise ConfigError(
+            f"browser_port must be between 1 and 65535, not {cfg.browser_port} "
+            "(check OPENSKY_BROWSER_PORT or the config file)"
+        )
     return cfg
 
 

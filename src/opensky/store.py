@@ -228,6 +228,10 @@ class Store:
             (before if before is not None else 1 << 62, min(max(limit, 1), 1000)),
         )
 
+    def audit_between(self, start: float, end: float) -> list[dict[str, Any]]:
+        """The audit rows written while one task ran, oldest first."""
+        return self._rows("SELECT * FROM audit WHERE t >= ? AND t <= ? ORDER BY n", (start, end))
+
     def verify_audit(self) -> AuditCheck:
         prev, n, count = self.get_meta("audit_anchor", GENESIS), int(self.get_meta("audit_next", "1")), 0
         for r in self.db.execute("SELECT * FROM audit ORDER BY n"):

@@ -19,6 +19,18 @@ One step per line, written like a request. `{month}` is a blank you fill in on e
 - A schedule runs at a time on chosen days, in local time. It needs OpenSky open, one client connected and nothing running. If it cannot start within 15 minutes it is skipped and listed with the reason; it never runs late.
 - Nobody there to approve? The answer is no, and the run stops at that step.
 
+A step can also be a choice or a repeat:
+
+- `if "is the report open?" then "click Export" else "open the report"` asks the same verifier a task uses for its own check, on the newest screen frame. If nobody can answer the question the run stops there instead of guessing.
+- `repeat 3 "scroll down"` runs one step 1 to 10 times; the count may be a `{blank}`.
+
+A workflow may also start by itself:
+
+- **A new file arrives.** Pick a folder you allowed for OpenSky (`opensky files allow`) and a pattern such as `*.pdf`. A file left alone for 2 seconds starts the workflow once, and its name fills `{file}`.
+- **A signed webhook.** `POST http://127.0.0.1:8777/api/trigger/<workflow or id>` with a JSON body and the header `X-OpenSky-Signature: sha256=` plus the HMAC-SHA256 of the body, using the token the editor shows for that workflow. The signature is the only login this route has.
+
+A triggered run gets no extra rights: the same gate, rules and confirmations as any other step.
+
 ```bash
 opensky workflows                       # list
 opensky workflows run "Monthly report" --set month=May
@@ -26,6 +38,12 @@ opensky workflows export > mine.json    # and: import mine.json
 ```
 
 Other agents can use `opensky_workflows` and `opensky_run_workflow` over MCP.
+
+## Voice
+
+On Windows the task box has local dictation: the microphone belongs to a helper process on your computer, audio goes only to the local Whisper, and the words fill the draft. With "识别完直接 Run" ticked, the transcript presses Run for you; confirmations and permissions still apply.
+
+The wake word button listens all the time on this machine only (in 3 second chunks to the local Whisper). Say **OpenSky** and then your command; say it with the command in one sentence and that sentence is the command. Esc or F9 stops it.
 
 ## Permissions
 

@@ -26,14 +26,14 @@ Control Center, approvals with pictures, workflows with a schedule, app rules, a
 | Notify when an approval waits | Desktop notification; the page must be open today | Tray icon |
 | Keys saved safely on Windows and Linux | Credential Manager, Secret Service. Only the Mac has this | - |
 
-## P2: later
+## P2: done on 2026-12-31
 
-| Item | Note |
+| Item | How it works now |
 |---|---|
-| Triggers (a file arrives, a webhook) | Needs signed webhooks and stricter default rights than a person's own task |
-| Branches and loops in workflows | Only if plain steps prove too little |
-| Wake word | On-device only; always-on listening is a privacy decision first |
-| Voice in the Control Center | The brain already takes audio; the page would need the microphone |
+| Triggers (a file arrives, a webhook) | A workflow may carry one `trigger`. A file trigger looks only in a folder the user picked for OpenSky (`opensky files allow`), fires once for a new file after 2 s of quiet and fills `{file}`. A webhook is `POST /api/trigger/<workflow or id>` with `X-OpenSky-Signature: sha256=` plus the HMAC-SHA256 of the body with the workflow's token, which is made when the trigger is saved and shown in the editor. A triggered run goes through the same gate and confirmations as any step and gets no extra rights. |
+| Branches and loops in workflows | A step may be `if "question" then "step" else "step"`, answered by the same verifier a task's own check uses on the newest screen frame (an answer nobody can give stops the run instead of guessing), or `repeat 3 "step"` (1 to 10 times; the count may be a `{blank}`). |
+| Wake word | On this machine only: the Control Center's local helper listens in 3 s chunks, sends them to the local Whisper, and only a phrase with the wake word opens a command. Words after the phrase are already the command. Esc or F9 stops it. |
+| Voice in the Control Center | The dictation box has "识别完直接 Run": the transcript fills the draft and, when that box is ticked, presses Run the way you would. Confirmations and permissions still apply. |
 
 ## Decided against, for now
 

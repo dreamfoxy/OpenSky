@@ -1455,7 +1455,54 @@ def build_parser() -> argparse.ArgumentParser:
     nr.add_argument("app")
     nsub.add_parser("clear", help="forget all notes for all apps")
     notes.set_defaults(func=cmd_notes)
+
+    keys = sub.add_parser("keys", help="save a provider's API key in the system credential store, not a file")
+    keys.add_argument("--config", help="TOML config path")
+    ksub = keys.add_subparsers(dest="keys_cmd")
+    ksub.add_parser("list", help="which vendors have a key, and from where (the default)")
+    ks = ksub.add_parser("set", help="save one key: opensky keys set openai (typed hidden)")
+    ks.add_argument("vendor")
+    ks.add_argument("--stdin", action="store_true", help="read the key from standard input (for scripts)")
+    kr = ksub.add_parser("remove", help="forget a saved key")
+    kr.add_argument("vendor")
+    keys.set_defaults(func=cmd_keys)
+
+    files = sub.add_parser("files", help="list, move and rename inside folders you pick, with undo")
+    files.add_argument("--config", help="TOML config path")
+    fsub = files.add_subparsers(dest="files_cmd")
+    fsub.add_parser("folders", help="the folders you picked (the default)")
+    fa = fsub.add_parser("allow", help="pick a folder for OpenSky to work in")
+    fa.add_argument("folder")
+    ff = fsub.add_parser("forget", help="stop allowing a folder")
+    ff.add_argument("folder")
+    fl = fsub.add_parser("list", help="what is in a picked folder")
+    fl.add_argument("folder")
+    fl.add_argument("path", nargs="?", default="")
+    fm = fsub.add_parser("move", help="move a file or folder inside a picked folder")
+    fm.add_argument("folder")
+    fm.add_argument("src")
+    fm.add_argument("to")
+    fr = fsub.add_parser("rename", help="rename a file or folder inside a picked folder")
+    fr.add_argument("folder")
+    fr.add_argument("path")
+    fr.add_argument("name")
+    fsub.add_parser("undo", help="put back the newest move or rename")
+    files.set_defaults(func=cmd_files)
+    dictation = sub.add_parser("dictation", help="keep local dictation services (Whisper, Qwen3-VL) answering")
+    dictation.add_argument("action", choices=["status", "ensure", "watch"], nargs="?", default="status")
+    dictation.add_argument("--once", action="store_true", help="watch: one pass, then exit")
+    dictation.add_argument("--interval", type=float, default=5.0, help="watch: seconds between checks")
+    dictation.set_defaults(func=cmd_dictation)
     return p
+
+
+def cmd_dictation(args) -> int:
+    from .dictation import main as dictation_main
+
+    argv = [args.action]
+    if getattr(args, "once", False):
+        argv.append("--once")
+    return dictation_main(argv + ["--interval", str(getattr(args, "interval", 5.0))])
 
 
 def _running_apps() -> list[tuple[str, str]]:
@@ -1528,6 +1575,78 @@ def cmd_notes(args) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     return 0
+
+
+def cmd_keys(args) -> int:
+    """Save, list or forget an API key in the system credential store."""
+    import getpass
+
+    from . import keysafe
+
+    cfg = _config_from_args(args)
+    vendors = sorted(cfg.key_envs)
+    action = getattr(args, "keys_cmd", None) or "list"
+    if action == "list":
+        where = keysafe.label()
+        print(f"{where}: " + ("available" if keysafe.available() else "not available on this computer"))
+        for vendor in vendors:
+            print(f"{vendor:<16} {cfg.api_key_source(vendor) or '-'}")
+        return 0
+    vendor = args.vendor.strip().lower()
+    if vendor not in cfg.key_envs:
+        print(f"error: unknown vendor {vendor!r}; try: {', '.join(vendors)}", file=sys.stderr)
+        return 2
+    if action == "remove":
+        print(f"removed the saved {vendor} key" if keysafe.delete(vendor) else f"no {vendor} key was saved here")
+        return 0
+    secret = (
+        sys.stdin.readline() if getattr(args, "stdin", False) else getpass.getpass(f"Paste the {vendor} key (hidden): ")
+    ).strip()
+    if not secret:
+        print("error: no key was given", file=sys.stderr)
+        return 2
+    try:
+        keysafe.store(vendor, secret)
+    except keysafe.KeyStoreError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"saved the {vendor} key in {keysafe.label()}. It stays out of config files and logs.")
+    return 0
+
+
+def cmd_files(args) -> int:
+    """Pick folders for OpenSky, then list, move, rename and undo inside them."""
+    from .files import FileDesk, FileError
+
+    cfg = _config_from_args(args)
+    desk = FileDesk(Path(cfg.data_dir) / "files.json")
+    action = getattr(args, "files_cmd", None) or "folders"
+    try:
+        if action == "folders":
+            if not desk.folders():
+                print("no folders picked: opensky files allow <folder>")
+            for p in desk.folders():
+                print(p)
+        elif action == "allow":
+            print(f"allowed: {desk.allow(args.folder)}")
+        elif action == "forget":
+            print("forgotten" if desk.forget(args.folder) else "that folder was not picked")
+        elif action == "list":
+            for e in desk.list(args.folder, args.path):
+                size = "" if e["kind"] == "folder" else f"  {e['size']:,} bytes"
+                print(f"{e['kind']:<6} {e['name']}{size}")
+        elif action == "move":
+            done = desk.move(args.folder, args.src, args.to)
+            print(f"moved {done['from']} to {done['to']}")
+        elif action == "rename":
+            done = desk.rename(args.folder, args.path, args.name)
+            print(f"renamed {done['from']} to {done['to']}")
+        elif action == "undo":
+            print(f"put {desk.undo()['back']} back")
+        return 0
+    except FileError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
 
 def _notes_json(args, cfg, store) -> int:

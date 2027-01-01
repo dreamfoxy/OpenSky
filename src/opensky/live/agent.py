@@ -21,6 +21,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageChops
@@ -50,6 +51,8 @@ Tools:
     answer "a written answer with details"    clear
   @"target" becomes the target's centre. Drawings fade after a few seconds; Esc clears them.
 - task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
+- files(op, folder, path, to): work with files inside folders the user picked for OpenSky, never by clicking: op "folders" lists them, "list" shows one folder, "move" puts path at to, "rename" gives path the new name to, "undo" puts the newest change back. The user is asked before a change. Call files(op="folders") first when unsure which folder.
+- browser(op, page, text, into): work with a web page by its structure, never by pixels (the browser must be started with a DevTools port): op "pages" lists the open pages, "read" returns the page's visible text, "click" clicks the button or link named text, "fill" types text into the field named into. The user is asked before a click or a fill.
 
 If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word."""
 
@@ -105,6 +108,34 @@ TOOLS = [
             "properties": {
                 "op": {"type": "string", "enum": ["delegate", "add", "status", "stop"]},
                 "text": {"type": "string"},
+            },
+            "required": ["op"],
+        },
+    ),
+    ToolSpec(
+        "files",
+        "List, move, rename and undo files inside folders the user picked for OpenSky. The user is asked before a change.",
+        {
+            "type": "object",
+            "properties": {
+                "op": {"type": "string", "enum": ["folders", "list", "move", "rename", "undo"]},
+                "folder": {"type": "string", "description": "One of the picked folders."},
+                "path": {"type": "string", "description": "A path inside that folder, e.g. report.pdf"},
+                "to": {"type": "string", "description": "move: where to put it; rename: the new name."},
+            },
+            "required": ["op"],
+        },
+    ),
+    ToolSpec(
+        "browser",
+        "Read or act on a web page through the browser's own protocol (never pixels). op: pages, read, click, fill. The user is asked before a click or a fill.",
+        {
+            "type": "object",
+            "properties": {
+                "op": {"type": "string", "enum": ["pages", "read", "click", "fill"]},
+                "page": {"type": "string", "description": "A page title or address; omit for the first page."},
+                "text": {"type": "string", "description": "click: the button or link name; fill: the text to type."},
+                "into": {"type": "string", "description": "fill: the field's label, name or placeholder."},
             },
             "required": ["op"],
         },
@@ -488,6 +519,8 @@ class LiveAgent:
             "say": self.tool_say,
             "task": self.tool_task,
             "draw": self.tool_draw,
+            "files": self.tool_files,
+            "browser": self.tool_browser,
         }.get(ev.name)
         try:
             result = await handler(**ev.args) if handler else {"ok": False, "error": f"unknown tool {ev.name}"}
@@ -680,6 +713,68 @@ class LiveAgent:
     async def tool_say(self, text: str = "") -> dict:
         await self.s.emit("say", text=text[:300])
         return {"ok": True}
+
+    async def tool_files(self, op: str = "", folder: str = "", path: str = "", to: str = "") -> dict:
+        """Files inside folders the user picked: list, move, rename, undo."""
+        from ..files import FileDesk, FileError
+
+        if not getattr(self.s.cfg, "data_dir", ""):
+            return {"ok": False, "error": "no data folder is set, so no folder was picked"}
+        desk = FileDesk(Path(self.s.cfg.data_dir) / "files.json")
+        try:
+            if op == "folders":
+                return {"ok": True, "folders": [str(p) for p in desk.folders()]}
+            if op == "list":
+                if not folder:
+                    return {"ok": False, "error": "which folder? files(op='folders') lists the picked ones"}
+                return {"ok": True, "entries": desk.list(folder, path)}
+            if op not in {"move", "rename", "undo"}:
+                return {"ok": False, "error": "op must be folders, list, move, rename or undo"}
+            approved = False
+            if self.s.desk is not None:
+                approved = await self.s.desk.ask(
+                    f"files {op} {path}".strip() + (f" to {to}" if to else ""),
+                    "inside a folder you picked for OpenSky",
+                    app="Files",
+                )
+            if not approved:
+                return {"ok": False, "error": "the user did not approve"}
+            if op == "move":
+                done = desk.move(folder, path, to)
+            elif op == "rename":
+                done = desk.rename(folder, path, to)
+            else:
+                done = desk.undo()
+            store = getattr(self.s, "_store", None)
+            if store is not None:
+                store.audit("action", f"files {op} {path} {to}".strip(), session=self.s.id, result="ok")
+            return {"ok": True, **done}
+        except FileError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def tool_browser(self, op: str = "", page: str = "", text: str = "", into: str = "") -> dict:
+        """A web page by its structure (browser.py): pages, read, click, fill."""
+        from .. import browser
+
+        port = getattr(self.s.cfg, "browser_port", 0) or browser.DEFAULT_PORT
+        try:
+            if op == "pages":
+                return {"ok": True, "pages": browser.pages(port)}
+            if op == "read":
+                return {"ok": True, **await browser.read(port, page or 0)}
+            if op in {"click", "fill"}:
+                what = f"browser fill {into!r} with text" if op == "fill" else f"browser click {text!r}"
+                approved = False
+                if self.s.desk is not None:
+                    approved = await self.s.desk.ask(what, "on a web page, by its structure", app="Browser")
+                if not approved:
+                    return {"ok": False, "error": "the user did not approve"}
+                if op == "click":
+                    return {"ok": True, **await browser.click(port, text, page or 0)}
+                return {"ok": True, **await browser.fill(port, text, into, page or 0)}
+            return {"ok": False, "error": "op must be pages, read, click or fill"}
+        except browser.BrowserError as exc:
+            return {"ok": False, "error": str(exc)}
 
     async def tool_task(self, op: str = "status", text: str = "") -> dict:
         s = self.s

@@ -17,11 +17,14 @@ plant a memory or edit a workflow.
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import hmac
 import json
 import logging
 import os
 import secrets
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -30,7 +33,10 @@ from typing import Any
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
-from starlette.routing import Route
+from starlette.routing import Route, WebSocketRoute
+from starlette.websockets import WebSocket, WebSocketDisconnect
+
+from . import dictation
 
 from .. import about, budget, config
 from ..policy import LEVELS, SUGGESTED_BLOCKS, foreground_app
@@ -64,6 +70,7 @@ class Center:
         self.port = port
         self.pinned = pinned or {}  # settings the command line decided
         self.tokens: set[str] = set()
+        self.dictating = False
         self.codes: dict[str, float] = {}
 
     # --------------------------------------------------------------- sign-in
@@ -87,7 +94,7 @@ class Center:
         self.tokens.add(token)
         return token
 
-    def _check(self, request: Request) -> None:
+    def _check(self, request: Request | WebSocket) -> None:
         own = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
         if request.headers.get("host", "") not in own:
             raise Refused("wrong host", 403)
@@ -96,7 +103,10 @@ class Center:
             raise Refused("wrong origin", 403)
 
     def _signed_in(self, request: Request) -> None:
-        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        self._authorize(request.headers.get("authorization", ""))
+
+    def _authorize(self, value: str) -> None:
+        scheme, _, token = value.partition(" ")
         if scheme != "Bearer" or not any(hmac.compare_digest(t.encode(), token.encode()) for t in self.tokens):
             raise Refused("Sign in with a link from the OpenSky terminal.", 401)
 
@@ -113,6 +123,7 @@ class Center:
             ("GET", "/api/workflows"): self.workflows,
             ("POST", "/api/workflows/save"): self.locked(self.save_workflow),
             ("POST", "/api/workflows/remove"): self.locked(self.remove_workflow),
+            ("POST", "/api/workflows/record"): self.locked(self.record_workflow),
             ("POST", "/api/workflows/run"): self.run_workflow,
             ("POST", "/api/workflows/resume"): self.resume_workflow,
             ("GET", "/api/memory"): self.memory,
@@ -131,7 +142,74 @@ class Center:
             Route("/api/question.jpg", self._frame, methods=["GET"]),
         ]
         routes += [Route(path, self._api(fn), methods=[verb]) for (verb, path), fn in api.items()]
+        routes.append(Route("/api/trigger/{workflow}", self._webhook, methods=["POST"]))
+        if sys.platform == "win32":
+            routes.append(WebSocketRoute("/dictation", self._dictation))
         return Starlette(routes=routes)
+
+    async def _dictation(self, ws: WebSocket):
+        # Never put a login token in a URL, request log or subprocess argument.
+        try:
+            self._check(ws)
+            if ws.headers.get("origin") != "http://" + ws.headers["host"]:
+                raise Refused("wrong origin")
+            await ws.accept()
+            async with asyncio.timeout(5):
+                token = await ws.receive_text()
+            self._authorize(token)
+
+            def busy():
+                return self.hub.acting or self.hub.runner.busy
+
+            if self.dictating or busy():
+                await ws.send_text("error busy")
+                return
+            self.dictating = True
+            try:
+                await dictation.relay(ws, busy)
+            finally:
+                self.dictating = False
+        except (Refused, TimeoutError, KeyError):
+            await ws.close(code=1008)
+            return
+        except WebSocketDisconnect:
+            return
+        except OSError:
+            await ws.send_text("error runtime")
+        finally:
+            if ws.application_state.name == "CONNECTED" and ws.client_state.name == "CONNECTED":
+                await ws.close()
+
+    async def _webhook(self, request: Request) -> Response:
+        """A signed call from another program starts a workflow. There is no
+        login here: the signature over the body, with that workflow's own
+        token, is the proof. The run gets no extra rights."""
+        try:
+            self._check(request)
+            flow = self.hub.book.get(request.path_params.get("workflow", ""))
+            trigger = flow.get("trigger") or {}
+            if trigger.get("kind") != "webhook":
+                raise Refused("That workflow has no webhook.", 404)
+            body = await request.body()
+            if len(body) > MAX_BODY:
+                raise Refused("too large", 413)
+            expect = "sha256=" + hmac.new(trigger["token"].encode(), body, hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(request.headers.get("x-opensky-signature", ""), expect):
+                raise Refused("Wrong signature for this workflow.", 401)
+            data = json.loads(body or b"{}")
+            if not isinstance(data, dict):
+                raise Refused("expected an object")
+            params = {str(k): str(v)[:MAX_BODY] for k, v in data.items()}
+            run = self.hub.runner.start(flow["id"], params, trigger="webhook")
+            return JSONResponse({"run": run}, headers=HEADERS)
+        except Refused as exc:
+            return JSONResponse({"error": str(exc)}, exc.status, HEADERS)
+        except (ValueError, KeyError, TypeError) as exc:
+            message = str(exc) if isinstance(exc, ValueError) and str(exc) else "invalid request"
+            return JSONResponse({"error": message}, 400, HEADERS)
+        except Exception as exc:  # a bug: the caller still gets words, the terminal the trace
+            logging.getLogger("opensky.center").exception("webhook failed: %s", request.url.path)
+            return JSONResponse({"error": f"Something went wrong in OpenSky ({type(exc).__name__})."}, 500, HEADERS)
 
     async def _page(self, request: Request) -> Response:
         try:
@@ -139,7 +217,12 @@ class Center:
         except Refused as exc:
             return Response(str(exc), exc.status, HEADERS)
         path = STATIC / PAGES[request.url.path]
-        return Response(path.read_bytes(), media_type=TYPES[path.suffix], headers=HEADERS)
+        headers = HEADERS.copy()
+        if sys.platform == "win32" and path.suffix == ".html":
+            headers["Content-Security-Policy"] = headers["Content-Security-Policy"].replace(
+                "connect-src 'self'", "connect-src 'self' ws://" + request.headers["host"]
+            )
+        return Response(path.read_bytes(), media_type=TYPES[path.suffix], headers=headers)
 
     def _api(self, fn, signed_in: bool = True):
         async def handle(request: Request) -> Response:
@@ -206,6 +289,7 @@ class Center:
             ),
             status=s.status if s is not None else "Listening",
             busy=hub.acting or hub.runner.busy,
+            windows_dictation=sys.platform == "win32",
             held=s.frames_held[0] if s is not None and s.frames_held else "",
             task=task,
             steps=[
@@ -281,6 +365,15 @@ class Center:
 
     async def remove_workflow(self, data):
         return dict(removed=self.hub.book.remove(int(data["id"])))
+
+    async def record_workflow(self, data):
+        from ..record import from_run
+
+        try:
+            run_id = int(data["id"])
+        except (KeyError, TypeError, ValueError):
+            raise Refused("Which task?") from None
+        return dict(workflow=from_run(self.hub.store, run_id))
 
     async def run_workflow(self, data):
         params = data.get("params") or {}

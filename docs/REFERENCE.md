@@ -62,6 +62,27 @@ opensky doctor --stt whisper-local --stt-language es   # does the local server a
 
 Use a multilingual model (not `.en`) for other languages, and `-l auto` (the server's own default is English). Another port: `OPENSKY_WHISPER_LOCAL_BASE_URL=http://127.0.0.1:PORT/v1`. `--stt-language` takes an ISO 639-1 code (`es`, `fr`, `de`, `pt-BR`, `ar`, `hi`, `zh`, `ja`, `ko`, `ru` ...).
 
+#### Keeping the dictation chain answering (Windows)
+
+The local voice chain has two loopback services: speech-to-text (Whisper, `8178`) and the vision-language grounding model (Qwen3-VL, `8686`). `opensky dictation` watches them; it never kills a process and never touches a service that answers `GET /v1/models` with a model list:
+
+```bash
+opensky dictation status    # one line per service, exit 1 if any is down
+opensky dictation ensure    # start whatever is missing, once; exit 1 if something stays down
+opensky dictation watch     # check every --interval seconds (default 5); --once for a single pass
+```
+
+Services are described in `dictation.toml` in the data directory (`~/.opensky`, or `OPENSKY_DATA_DIR`). Without that file two built-in entries are used:
+
+```toml
+[[service]]
+name = "whisper"
+port = 8178
+command = ["C:\\path\\to\\start-stt.cmd"]
+```
+
+`command` is launched hidden in its own directory, only when the port does not answer; a freshly started service gets 20 s before it is launched again. `scripts/windows/dictation-watchdog.cmd <action>` runs the same command from the repo's venv (`watch` is the default when no action is given), and `scripts/windows/dictation-autostart.cmd install` puts a shortcut to it in the current user's Startup folder (`uninstall` removes it). Neither script edits other programs' startup entries. Only service names, ports and states are logged (for example `2026-12-31 21:22:16 whisper :8178 up`); audio and transcripts never pass through the watchdog.
+
 Per-app notes are instructions the model follows in one app only. They are sent with a request only while that app is the target app or in front, never for other apps, and they never turn confirmations off. Up to 10 apps, 5 notes each; stored in `~/.opensky/app-notes.json`. In the app: Settings > Privacy > Notes for one app, which lists the apps that are running under the names your Mac gives them (so on a French Mac, Mail is Courrier). Set `app_notes = false` in the config to never send them:
 
 ```bash
@@ -74,7 +95,8 @@ opensky notes remove Mail                                             # or: open
 
 Live mode keeps one realtime multimodal model connected: it hears you continuously, sees the screen as it changes (about one frame per second while you talk, fewer when idle) and acts through tool calls while you are still speaking. It is separate from the `--live` flag, which only turns off dry-run.
 
-- **Tools.** `act` runs command lines, `find` resolves a described target from the target app's accessibility tree first and falls back to a grounding model, `check` asks the decision model whether something is done, `say` shows text in the speech bubble, and `task` hands longer multi-step work to the regular planner.
+- **Tools.** `act` runs command lines, `find` resolves a described target from the target app's accessibility tree first and falls back to a grounding model, `check` asks the decision model whether something is done, `say` shows text in the speech bubble, and `task` hands longer multi-step work to the regular planner. `files` lists, reads, searches and writes files inside the folders it is allowed to use. `browser` reads and acts on a page you already have open in Chrome or Edge through the browser's own DevTools port, not pixels: `read` returns the title, address and visible text and needs no approval; `click` and `fill` ask for approval first, like an on-screen click.
+- **Browser setup.** Start Chrome or Edge with a loopback DevTools port, for example `chrome.exe --remote-debugging-port=9222` (use a dedicated profile: Chrome refuses the port on its default profile). The port is the TOML field `browser_port` (default `9222`); `OPENSKY_BROWSER_PORT` overrides it. OpenSky ignores the system proxy for this loopback connection and waits briefly for a freshly opened page to become readable. It does not start the browser for you and never reads a profile.
 - **Same safety.** Every action goes through the same gate as the rest of OpenSky: confirmation for sends, deletes, payments and credentials, the Dry-run, Background and Drive modes, and Esc twice. Raw coordinates are only accepted near something `find` returned.
 - **Privacy.** Live streams your voice and the whole screen to the Live model while it is on. In Private mode only the app you pick is captured and read: accessibility lookups read that app only and anything outside its windows is masked out of the frames. Password field values are never read in either mode.
 - **Providers.** `live_provider` in `opensky.toml`: `gemini-live:<model>` (default) or `openai-realtime:<model>`. `qwen:<model>` (Qwen Omni realtime) is experimental and untested: the CLI can use it, the app never offers it. `fake:fixture` runs offline for tests.

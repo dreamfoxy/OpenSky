@@ -20,6 +20,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from loopback_http import let_peer_close_first
 
 from opensky.audio import write_wav
 from opensky.audio.local_speech import LocalSpeechError
@@ -107,6 +108,7 @@ class FakeWhisper:
                 self.send_header("content-length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+                let_peer_close_first(self)
 
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers["content-length"]))
@@ -136,6 +138,7 @@ class FakeWhisper:
                     self.send_header("location", outer.location)
                     self.send_header("content-length", "0")
                     self.end_headers()
+                    let_peer_close_first(self)
                     return
                 body = outer.raw if outer.raw is not None else json.dumps({"text": outer.text}).encode()
                 self.send_response(outer.status)
@@ -143,6 +146,7 @@ class FakeWhisper:
                 self.send_header("content-length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+                let_peer_close_first(self)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"

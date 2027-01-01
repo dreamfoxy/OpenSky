@@ -12,6 +12,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from loopback_http import let_peer_close_first
 
 from opensky import catalog
 from opensky.cli import main
@@ -84,6 +85,7 @@ class FakeServer:
                 self.send_header("content-length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+                let_peer_close_first(self)
 
             def do_GET(self):
                 self._serve("GET")

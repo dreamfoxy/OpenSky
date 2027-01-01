@@ -6,6 +6,15 @@ verified, through the same safety gate, confirmations, app rules and limits. A
 step that does not finish is tried again (`retries`), then the workflow stops
 there and can be continued from that step.
 
+Two steps can be written as a small choice instead of a request:
+
+    if "is the report open?" then "click Export" else "open the report"
+    repeat 3 "scroll down"
+
+The question is put to the same verifier a task uses for its own check, on the
+newest screen frame; a question nobody can answer stops the run here instead
+of picking a side. The chosen step and each repeat are ordinary tasks.
+
 A scheduled run gets no extra rights. It starts only when one client is
 connected and idle, and a confirmation nobody answers counts as no.
 """
@@ -16,8 +25,10 @@ import asyncio
 import datetime
 import json
 import re
+import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from .redact import redact
@@ -26,12 +37,59 @@ from .store import Store, StoreError
 MAX_STEPS = 30
 MAX_STEP_CHARS = 1000
 MAX_WORKFLOWS = 100
+MAX_REPEAT = 10
 LATE_S = 15 * 60  # a due run that cannot start this long after its time is skipped
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 BLANK = re.compile(r"\{([A-Za-z][A-Za-z0-9_ ]{0,39})\}")
 # How a step may end and still be worth another try. Not: a stop by the user,
 # a block, a limit, a refusal.
 RETRY = {"error", "max_turns", "stuck", "unverified", "timeout"}
+_QUOTED = r'"((?:[^"\\]|\\.)*)"'
+_BRANCH = re.compile(rf"^if\s+{_QUOTED}\s+then\s+{_QUOTED}(?:\s+else\s+{_QUOTED})?$", re.IGNORECASE)
+_LOOP = re.compile(rf"^repeat\s+(\d+|{{[A-Za-z][A-Za-z0-9_ ]{{0,39}}}})\s+{_QUOTED}$", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class Step:
+    """One line: an ordinary request, a repeat, or an if/then/else choice."""
+
+    kind: str = "do"  # "do", "repeat", "if"
+    text: str = ""
+    count: int = 1
+    question: str = ""
+    then: str = ""
+    otherwise: str = ""
+
+
+def parse_step(line: str) -> Step:
+    """Read one workflow line. Lines that are not a choice are ordinary requests."""
+    if m := _BRANCH.match(line):
+        return Step("if", question=m.group(1), then=m.group(2), otherwise=m.group(3) or "")
+    if m := _LOOP.match(line):
+        raw = m.group(1)
+        if raw.startswith("{"):
+            return Step("repeat", text=m.group(2), count=0)  # a blank: filled in at run time
+        return Step("repeat", text=m.group(2), count=int(raw))
+    return Step("do", text=line)
+
+
+def _count_from(line: str) -> int:
+    """The count of a repeat line whose count was a blank, after it was filled in."""
+    m = _LOOP.match(line)
+    raw = m.group(1) if m else ""
+    if not raw.isdigit() or not 1 <= int(raw) <= MAX_REPEAT:
+        raise StoreError(f"A repeat goes from 1 to {MAX_REPEAT} times.")
+    return int(raw)
+
+
+def _check_line(line: str) -> None:
+    """A line that starts like a choice must be one; a typo is said, not guessed."""
+    head = line.lower()
+    if head.startswith("repeat ") or (head.startswith("if ") and re.search(r"\bthen\b", head)):
+        if not (_BRANCH.match(line) or _LOOP.match(line)):
+            raise StoreError('Write a choice as: if "question" then "step" else "step", or repeat 3 "step".')
+    if (m := _LOOP.match(line)) and m.group(1).isdigit() and not 1 <= int(m.group(1)) <= MAX_REPEAT:
+        raise StoreError(f"A repeat goes from 1 to {MAX_REPEAT} times.")
 
 
 def workflow_key(name: str) -> str:
@@ -70,12 +128,57 @@ class Schedule:
 
 
 @dataclass(frozen=True)
+class Trigger:
+    """What starts a workflow besides you: a new file in a picked folder, or a signed webhook."""
+
+    kind: str  # "file" or "webhook"
+    folder: str = ""
+    pattern: str = "*"
+    token: str = ""
+
+    @classmethod
+    def read(cls, data: Any) -> Trigger | None:
+        if data is None:
+            return None
+        if not isinstance(data, dict):
+            raise StoreError("A trigger says kind file or webhook.")
+        kind = data.get("kind")
+        if kind == "file":
+            if extra := set(data) - {"kind", "folder", "pattern"}:
+                raise StoreError(f"Unknown trigger fields: {', '.join(sorted(map(str, extra)))}.")
+            folder, pattern = data.get("folder"), data.get("pattern", "*")
+            if not isinstance(folder, str) or not folder.strip():
+                raise StoreError("Pick a folder for the file trigger.")
+            if not isinstance(pattern, str) or not pattern.strip() or len(pattern) > 80:
+                raise StoreError("Write the file pattern, such as *.pdf.")
+            if any(c in pattern for c in "/\\") or pattern in (".", ".."):
+                raise StoreError("The file pattern looks only at the picked folder, not inside it.")
+            return cls("file", folder.strip(), pattern.strip())
+        if kind == "webhook":
+            if extra := set(data) - {"kind", "token"}:
+                raise StoreError(f"Unknown trigger fields: {', '.join(sorted(map(str, extra)))}.")
+            token = data.get("token")
+            if token in (None, ""):
+                token = secrets.token_urlsafe(24)
+            if not isinstance(token, str) or len(token) < 16:
+                raise StoreError("A webhook token is at least 16 characters.")
+            return cls("webhook", token=token)
+        raise StoreError("A trigger says kind file or webhook.")
+
+    def payload(self) -> dict[str, Any]:
+        if self.kind == "file":
+            return dict(kind="file", folder=self.folder, pattern=self.pattern)
+        return dict(kind="webhook", token=self.token)
+
+
+@dataclass(frozen=True)
 class Workflow:
     name: str
     steps: tuple[str, ...]
     retries: int = 1
     schedule: Schedule | None = None
     defaults: tuple[tuple[str, str], ...] = ()
+    trigger: Trigger | None = None
 
     @property
     def blanks(self) -> list[str]:
@@ -85,7 +188,7 @@ class Workflow:
     def read(cls, data: Any) -> Workflow:
         if not isinstance(data, dict):
             raise StoreError("That is not a workflow.")
-        if extra := set(data) - {"name", "steps", "retries", "schedule", "defaults"}:
+        if extra := set(data) - {"name", "steps", "retries", "schedule", "defaults", "trigger"}:
             raise StoreError(f"Unknown workflow fields: {', '.join(sorted(map(str, extra)))}.")
         name, steps, retries = data.get("name"), data.get("steps"), data.get("retries", 1)
         if not isinstance(name, str) or not name.strip() or len(name) > 80 or not name.isprintable():
@@ -99,6 +202,8 @@ class Workflow:
             raise StoreError(f"Keep each step under {MAX_STEP_CHARS} characters.")
         if any(redact(s) != s for s in steps):
             raise StoreError("A step looks like it holds a key or password. OpenSky does not store those.")
+        for s in steps:
+            _check_line(s)
         if type(retries) is not int or not 0 <= retries <= 3:
             raise StoreError("Retries go from 0 to 3.")
         defaults = data.get("defaults") or {}
@@ -112,9 +217,12 @@ class Workflow:
             retries,
             Schedule.read(data.get("schedule")),
             tuple(sorted((k, v) for k, v in defaults.items() if v.strip())),
+            Trigger.read(data.get("trigger")),
         )
         if flow.schedule and (empty := [b for b in flow.blanks if b not in dict(flow.defaults)]):
             raise StoreError(f"A scheduled workflow needs a default value for {', '.join(empty)}.")
+        if flow.trigger and (empty := [b for b in flow.blanks if b not in dict(flow.defaults) and b != "file"]):
+            raise StoreError(f"A triggered workflow needs a default value for {', '.join(empty)}.")
         return flow
 
     def payload(self) -> dict[str, Any]:
@@ -125,6 +233,7 @@ class Workflow:
             retries=self.retries,
             schedule=dict(at=s.at, days=list(s.days)) if s else None,
             defaults=dict(self.defaults),
+            trigger=self.trigger.payload() if self.trigger else None,
         )
 
     def fill(self, params: dict[str, str]) -> list[str]:
@@ -151,6 +260,8 @@ class WorkflowBook:
         return dict(id=r["id"], next_due=r["next_due"], blanks=flow.blanks, **flow.payload())
 
     def get(self, ref: int | str) -> dict[str, Any]:
+        if isinstance(ref, str) and ref.isdigit():
+            ref = int(ref)  # a number in a URL is an id
         col, value = ("id", ref) if isinstance(ref, int) else ("key", workflow_key(ref))
         row = self.db.execute(f"SELECT * FROM workflows WHERE {col}=?", (value,)).fetchone()
         if row is None:
@@ -286,15 +397,14 @@ class WorkflowRunner:
     async def _run(self, session, run_id, steps, retries, first, trigger) -> None:
         status, message = "error", ""
         try:
-            for i in range(first, len(steps)):
+            i = first
+            while i < len(steps):
                 self.book.at_step(run_id, i)
-                for attempt in range(retries + 1):
-                    status, message = await self._step(session, run_id, steps[i], trigger)
-                    if self._stop or status not in RETRY or attempt == retries:
-                        break
+                status, message = await self._item(session, run_id, steps[i], retries, trigger)
                 if status != "done":
                     message = f"Step {i + 1}: {message or status}"
                     return
+                i += 1
             self.book.at_step(run_id, len(steps))
             message = ""
         except asyncio.CancelledError:
@@ -306,6 +416,53 @@ class WorkflowRunner:
             session.workflow_run = None
             self.current = None
             self.book.close_run(run_id, status, message)
+
+    async def _do(self, session, run_id, text, retries, trigger) -> tuple[str, str]:
+        status, message = "error", ""
+        for attempt in range(retries + 1):
+            status, message = await self._step(session, run_id, text, trigger)
+            if self._stop or status not in RETRY or attempt == retries:
+                break
+        return status, message
+
+    async def _item(self, session, run_id, line, retries, trigger) -> tuple[str, str]:
+        """One workflow line: a step, a repeat of one, or the side a question picks."""
+        step = parse_step(line)
+        if step.kind == "repeat":
+            count = step.count or _count_from(line)
+            if count < 1:
+                return "error", "Nothing to repeat."
+            for _ in range(count):
+                status, message = await self._do(session, run_id, step.text, retries, trigger)
+                if self._stop or status != "done":
+                    return status, message
+            return "done", ""
+        if step.kind == "if":
+            try:
+                yes = await self._ask(session, step.question)
+            except Exception as exc:  # a question nobody can answer is not a "no"
+                return "error", f'Could not check "{step.question}": {exc}'
+            chosen = step.then if yes else step.otherwise
+            if not chosen:
+                return "done", ""
+            return await self._do(session, run_id, chosen, retries, trigger)
+        return await self._do(session, run_id, step.text, retries, trigger)
+
+    async def _ask(self, session, question: str) -> bool:
+        """A yes/no about the newest screen frame, from the task's own verifier."""
+        from .decide import Question, get_decider
+
+        frame = session.ring.newest() if getattr(session, "ring", None) is not None else None
+        if frame is None:
+            raise StoreError("no screen frame")
+        decider = get_decider(session.cfg.decider, session.cfg)
+        q = Question(name="check", kind="predicate", instructions=question)
+        async with asyncio.timeout(8):
+            answers = await decider.decide([q], images=[frame])
+        p = answers[0].probability if answers else None
+        if p is None:
+            raise StoreError("no answer")
+        return p >= 0.5
 
     async def _step(self, session, run_id, text, trigger) -> tuple[str, str]:
         if self._stop:
@@ -355,3 +512,89 @@ def tick(book: WorkflowBook, runner: WorkflowRunner, log, now: float) -> None:
         book.skipped(flow, why)
         book.reschedule(flow["id"], now)
         log(f"scheduled workflow skipped: {flow['name']} ({why})")
+
+
+# ----------------------------------------------------------------- file triggers
+SETTLE_S = 2.0  # a file has to stop changing this long before it counts as arrived
+TRIGGER_EVERY_S = 5.0
+
+
+@dataclass
+class FileWatch:
+    """What each file trigger has already seen, and which new files still wait."""
+
+    seen: dict[int, set[str]] = field(default_factory=dict)
+    first_scan: set[int] = field(default_factory=set)
+    pending: dict[int, dict[str, float]] = field(default_factory=dict)
+
+
+def _folder_files(folder: Path, pattern: str) -> dict[str, float]:
+    """The files directly in `folder` that match, by name and last change time."""
+    out: dict[str, float] = {}
+    for p in folder.glob(pattern):
+        try:
+            if p.is_file():
+                out[p.name] = p.stat().st_mtime
+        except OSError:
+            continue
+    return out
+
+
+def scan_files(book: WorkflowBook, runner: WorkflowRunner, log, watch: FileWatch, now: float, desk=None) -> bool:
+    """One pass over the file triggers. Starts at most one run; True when it did."""
+    allowed = {Path(p).resolve() for p in desk.folders()} if desk is not None else None
+    for flow in book.all():
+        trigger = flow.get("trigger") or {}
+        if trigger.get("kind") != "file":
+            continue
+        wid = flow["id"]
+        try:
+            folder = Path(trigger["folder"]).resolve()
+        except OSError:
+            continue
+        if allowed is not None and folder not in allowed:
+            if wid not in watch.first_scan:
+                watch.first_scan.add(wid)
+                log(f"file trigger off: {flow['name']} (the folder is not one you picked for OpenSky)")
+            continue
+        try:
+            current = _folder_files(folder, trigger.get("pattern", "*"))
+        except OSError:
+            continue
+        if wid not in watch.first_scan:
+            watch.first_scan.add(wid)
+            watch.seen[wid] = set(current)
+            continue
+        seen = watch.seen.setdefault(wid, set())
+        waiting = watch.pending.setdefault(wid, {})
+        for name, mtime in current.items():
+            if name not in seen and now - mtime >= SETTLE_S:
+                waiting.setdefault(name, now)
+        for name in [n for n in waiting if n not in current]:
+            del waiting[name]  # moved away again before it settled
+        for name in sorted(waiting, key=lambda n: current[n]):
+            if now - waiting[name] > LATE_S:
+                seen.add(name)
+                del waiting[name]
+                log(f"file trigger skipped: {flow['name']} ({name}) waited too long")
+                continue
+            try:
+                runner.start(wid, {"file": name}, trigger="file")
+            except (StoreError, ValueError) as exc:
+                log(f"file trigger waiting: {flow['name']} ({exc})")
+                return False
+            seen.add(name)
+            del waiting[name]
+            log(f"file trigger started: {flow['name']} ({name})")
+            return True
+    return False
+
+
+async def run_triggers(book: WorkflowBook, runner: WorkflowRunner, log, desk=None, *, every_s: float = TRIGGER_EVERY_S):
+    watch = FileWatch()
+    while True:
+        try:
+            scan_files(book, runner, log, watch, time.time(), desk)
+        except Exception as exc:  # noqa: BLE001 - the watcher must not die
+            log(f"file trigger check failed: {type(exc).__name__}")
+        await asyncio.sleep(every_s)

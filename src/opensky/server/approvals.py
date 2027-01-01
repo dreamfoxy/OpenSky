@@ -21,6 +21,8 @@ from io import BytesIO
 
 from PIL import Image, ImageDraw
 
+from ..notify import notify
+
 TIMEOUT_S = 60.0
 MIN_READ_S = 0.7  # an answer before this is a click that was already on its way
 ATTACHED_S = 6.0  # the page polls every second; silent longer means closed
@@ -88,6 +90,8 @@ class ApprovalDesk:
         """True only for an explicit yes. No answer in time is no."""
         p = Pending(summary, reason, app, asyncio.get_running_loop().create_future(), picture)
         self.pending = p
+        # A bubble so someone who is not looking at the page hears about it.
+        notify("OpenSky needs your approval", f"{summary} — {app}" if app else summary)
         try:
             async with asyncio.timeout(TIMEOUT_S):
                 return await p.future is True

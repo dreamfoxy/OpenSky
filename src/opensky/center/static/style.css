@@ -48,6 +48,13 @@ label.inline { display: inline-flex; gap: 6px; align-items: center; font-weight:
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .row > input { flex: 1; min-width: 180px; }
 .row > select { width: auto; max-width: 100%; }
+.voice-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 10px 0 16px; }
+.voice-panel .voice-mic { color: var(--act); border-color: var(--act); font-weight: 600; }
+.voice-panel .voice-key { color: var(--ink); font-size: 13px; }
+.voice-status { color: var(--soft); font-size: 13px; }
+.voice-panel.recording .voice-mic { color: white; background: #a52826; border-color: #a52826; }
+.voice-panel.recording .voice-status { color: var(--bad); font-weight: 600; }
+.ask input { min-width: 0; }
 .ask { display: flex; gap: 10px; margin: 18px 0 8px; }
 .ask input { font-size: 17px; padding: 13px 16px; border-radius: 12px; }
 .ask button { padding: 0 24px; border-radius: 12px; }

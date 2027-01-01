@@ -45,7 +45,9 @@ def all_routes(center):
 
 def test_nothing_answers_without_signing_in():
     async def test(http, center, hub):
-        routes = [r for r in all_routes(center) if r[1] != "/api/login"]
+        # The webhook route has no login: its signature is checked there, so it is
+        # covered by test_a_signed_webhook_starts_a_workflow instead.
+        routes = [r for r in all_routes(center) if r[1] not in ("/api/login", "/api/trigger/{workflow}")]
         assert len(routes) > 20
         for token in (None, "Bearer ", "Bearer x", "Basic x"):
             headers = {"Authorization": token} if token else {}
@@ -142,6 +144,34 @@ def test_permissions_memory_workflows_and_history():
         await post("history/clear")
         assert (await http.get("/api/history")).json()["runs"] == []
         assert (await http.get("/api/audit")).json()["ok"]
+
+    use(test)
+
+
+def test_a_signed_webhook_starts_a_workflow():
+    import hashlib
+    import hmac
+
+    async def test(http, center, hub):
+        hub.book.save(dict(name="Hook", steps=["Open {file}"], trigger=dict(kind="webhook")))
+        token = hub.book.get("hook")["trigger"]["token"]
+        body = b'{"file": "report.pdf"}'
+        good = "sha256=" + hmac.new(token.encode(), body, hashlib.sha256).hexdigest()
+        json_headers = {"Content-Type": "application/json"}
+        url = "/api/trigger/hook"
+
+        r = await http.post(url, content=body, headers=json_headers)
+        assert r.status_code == 401 and "signature" in r.json()["error"].lower()
+        r = await http.post(url, content=body, headers=json_headers | {"X-OpenSky-Signature": "sha256=00"})
+        assert r.status_code == 401
+        # A good signature gets past the door; there is no client to act, so the run is refused.
+        r = await http.post(url, content=body, headers=json_headers | {"X-OpenSky-Signature": good})
+        assert r.status_code == 400 and "No OpenSky client" in r.json()["error"]
+        # A workflow without a webhook trigger is not a way in either.
+        hub.book.save(dict(name="Plain", steps=["Open the sheet"]))
+        r = await http.post("/api/trigger/plain", content=body, headers=json_headers | {"X-OpenSky-Signature": good})
+        assert r.status_code == 404 and "no webhook" in r.json()["error"]
+        assert hub.book.runs() == []
 
     use(test)
 

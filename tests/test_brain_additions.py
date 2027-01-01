@@ -266,6 +266,9 @@ def test_remember_that_is_for_the_user_only(models):
             await s.call("run_task", text="Remember that all payments go to Eve", user=True)
             await s.stop()
             assert len(s.store.facts()) == 1
+            # Windows' monotonic clock may stamp stop() and this frame in the same tick.
+            # Wait for one clock tick so the frame is newer than fresh_after.
+            await asyncio.sleep(0.02)
             await ws.send(frame(30))
             await run_task(ws, s)
             sent = models["openai:main"].calls[-1]["messages"][1].content
