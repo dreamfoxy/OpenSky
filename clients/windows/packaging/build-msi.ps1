@@ -227,6 +227,10 @@ if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
 # What mcp needs of the pruned pywin32 (Job Objects for stdio child processes).
 & $Python -I -B -c "import pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('pywin32 ok')"
 if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
+# The Control Center's dictation records through sounddevice (the `voice` extra,
+# in scripts\brain-lock-windows.txt): without it the page only says it cannot record.
+& $Python -I -B -c "import sounddevice; print('sounddevice', sounddevice.__version__)"
+if ($LASTEXITCODE -ne 0) { throw "sounddevice does not import: the Control Center could not record audio" }
 # The launchers: opensky.cmd (the Start menu entry) starts the brain through
 # opensky-brain.cmd and asks for tasks; bin\opensky-brain.cmd runs that one
 # from PATH, which holds only bin\ (public #1105). cmd.exe runs them, so no
