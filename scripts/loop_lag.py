@@ -18,6 +18,12 @@ then prints the stall when it ends. Run it in place of `opensky run
 
     .venv\\Scripts\\python.exe scripts\\loop_lag.py --demo
 
+To watch the real brain (the loop that serves a connected client), run the
+server under the same watchdog and drive it from the Control Center or a
+client as usual:
+
+    .venv\\Scripts\\python.exe scripts\\loop_lag.py --serve --center --seconds 90
+
 `--demo` blocks the loop on purpose; it proves the watchdog works (exit 0
 only when the stall was seen and the stack points at the sleep).
 """
@@ -174,10 +180,73 @@ async def _task(args: argparse.Namespace) -> int:
     return rc
 
 
+async def _server(args: argparse.Namespace) -> int:
+    """Run the brain server itself under the watchdog (tasks come from a client)."""
+    from opensky import cli
+    from opensky.server import serve
+
+    argv = ["serve", "--port", str(args.port)]
+    if args.center:
+        argv += ["--center", "--center-port", str(args.center_port)]
+    if args.provider:
+        argv += ["--provider", args.provider]
+    if args.decider:
+        argv += ["--decider", args.decider]
+    ns = cli.build_parser().parse_args(argv)
+    cfg = cli._config_from_args(ns)  # noqa: SLF001 - the same config the command uses
+    center = {}
+    if args.center:
+        center = dict(center_port=args.center_port, pinned={}, on_center=lambda c: cli.offer_center(c, False))
+
+    print(
+        f"watching the brain loop: ws://{ns.host}:{args.port}/v1/session (provider={cfg.provider})",
+        flush=True,
+    )
+    watchdog = LoopWatchdog(interval=args.interval, threshold=args.threshold)
+    watchdog.start()
+    stopped = False
+    if args.seconds:
+
+        async def stopper():
+            nonlocal stopped
+            await asyncio.sleep(args.seconds)
+            stopped = True
+
+        asyncio.get_running_loop().create_task(stopper())
+    try:
+        task = asyncio.create_task(serve(ns.host, ns.port, cfg, **center))
+        while not task.done():
+            if stopped:
+                task.cancel()
+                break
+            await asyncio.sleep(0.5)
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    finally:
+        watchdog.stop()
+    watchdog.report()
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as fh:
+            json.dump(watchdog.summary(), fh, ensure_ascii=False, indent=2)
+        print(f"wrote {args.json}", file=sys.stderr)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--demo", action="store_true", help="block the loop on purpose and check the watchdog")
     p.add_argument("--task", help="the request to run, like opensky run --text")
+    p.add_argument(
+        "--serve", action="store_true", help="watch the brain server loop instead of running one task (needs a client)"
+    )
+    p.add_argument("--center", action="store_true", help="with --serve: also serve the Control Center")
+    p.add_argument("--port", type=int, default=8775, help="with --serve: brain port")
+    p.add_argument("--center-port", type=int, default=8777, help="with --serve --center: first Control Center port")
+    p.add_argument(
+        "--seconds", type=float, default=0.0, help="with --serve: stop after this many seconds (0: until Ctrl+C)"
+    )
     p.add_argument("--provider", help="vendor:model (default: from config / env)")
     p.add_argument("--decider", help="local | openai:... | structured:...")
     p.add_argument("--max-turns", type=int)
@@ -188,8 +257,10 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     if args.demo:
         return asyncio.run(_demo())
+    if args.serve:
+        return asyncio.run(_server(args))
     if not args.task:
-        p.error("pass --task or --demo")
+        p.error("pass --task, --serve or --demo")
     return asyncio.run(_task(args))
 
 

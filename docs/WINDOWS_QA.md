@@ -145,7 +145,8 @@
 - 本地 Qwen3VL-2B 把动作写成 `click 854 414 [left]`，解析器拒绝（不接受 `[left]`），6 轮都重复同一行直到 `max_turns`。
   拒绝原因已回给模型（`loop.py` 的 `feedback`），是模型能力问题。
 - **issue 5 的排查脚本**：[scripts/loop_lag.py](../scripts/loop_lag.py)。`--demo` 自测通过（能看到 `time.sleep` 的调用栈）；
-  用它对同一任务做了一次 6 轮 dry-run，**0 次 >0.4 s 的卡顿**（最长 0.0 s）。也就是说那一次 `timeout`（第 3 条 run：
+  用它对同一任务做了一次 6 轮 dry-run，**0 次 >0.4 s 的卡顿**（最长 0.0 s）。`--serve --center` 也跑过一轮：brain 挂着
+  watchdog 起 Control Center、连 Windows 客户端、从页面发任务，80 s 里同样 0 次卡顿。也就是说那一次 `timeout`（第 3 条 run：
   `14:56:39` 起、`15:04:37` 结束，turns=0）在本机没复现。注意 `runs.turns = 0` 是记录代码里 `result is None` 时的默认值
   （`session.py` 的 `finally`），**不能**当作「一回合都没跑」的证据。
 
