@@ -18,6 +18,7 @@ plant a memory or edit a workflow.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import json
@@ -56,6 +57,14 @@ HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
 }
+
+
+async def _close_quietly(ws: WebSocket, code: int = 1000) -> None:
+    """Close a Control Center websocket the page may already have dropped (a
+    reload or a closed tab): starlette raises WebSocketDisconnect then, and
+    the traceback is noise the user cannot act on."""
+    with contextlib.suppress(WebSocketDisconnect, OSError, RuntimeError):
+        await ws.close(code=code)
 
 
 class Refused(Exception):
@@ -170,15 +179,16 @@ class Center:
             finally:
                 self.dictating = False
         except (Refused, TimeoutError, KeyError):
-            await ws.close(code=1008)
+            await _close_quietly(ws, 1008)
             return
         except WebSocketDisconnect:
             return
         except OSError:
-            await ws.send_text("error runtime")
+            with contextlib.suppress(WebSocketDisconnect, OSError, RuntimeError):
+                await ws.send_text("error runtime")
         finally:
             if ws.application_state.name == "CONNECTED" and ws.client_state.name == "CONNECTED":
-                await ws.close()
+                await _close_quietly(ws)
 
     async def _webhook(self, request: Request) -> Response:
         """A signed call from another program starts a workflow. There is no

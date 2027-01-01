@@ -310,3 +310,15 @@ def test_the_center_keeps_the_port_it_asked_for_when_it_is_free():
         assert got == port
     finally:
         sock.close()
+
+
+def test_a_dictation_page_that_is_already_gone_closes_without_a_traceback():
+    from starlette.websockets import WebSocketDisconnect
+
+    from opensky.center import _close_quietly
+
+    class Gone:
+        async def close(self, code=1000):
+            raise WebSocketDisconnect(code=1006)
+
+    asyncio.run(_close_quietly(Gone()))
