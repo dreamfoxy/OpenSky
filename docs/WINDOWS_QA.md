@@ -110,12 +110,12 @@
 
 | # | 做什么 | 期望 | 结果 |
 |---|---|---|---|
-| 8.1 | 建一个两步工作流并手动 Run | 两步依次执行，每步同审批 / 规则 | |
-| 8.2 | 让第二步失败一次 | 重试（按设定次数）后停住；点 Continue 从该步继续 | |
-| 8.3 | 加一条 schedule 到下一分钟 | 到点自动跑（需 OpenSky 开着、客户端连着、没别的任务） | |
-| 8.4 | 文件触发：允许一个文件夹，放一个匹配的 `*.pdf` | 安静 2 秒后触发一次，`{file}` 填对 | |
-| 8.5 | webhook 触发：按文档带签名 POST | 触发成功；签名错则被拒 | |
-| 8.6 | `if ... then ... else ...` 与 `repeat N` | 按最新画面判断；重复次数对 | |
+| 8.1 | 建一个两步工作流并手动 Run | 两步依次执行，每步同审批 / 规则 | ✅ `run 2`：`step: 2`，客户端日志 task 2 `say 第一步` → task 3 `say 第二步` |
+| 8.2 | 让第二步失败一次 | 重试（按设定次数）后停住；点 Continue 从该步继续 | — 未做（本轮用 `fake:demo`，步骤不会失败） |
+| 8.3 | 加一条 schedule 到下一分钟 | 到点自动跑（需 OpenSky 开着、客户端连着、没别的任务） | ✅ `scheduled workflow started: QA 定时`，到点跑了一次；顺带看到：错过时间不到 15 分钟的 schedule 在 brain 启动时会补跑 |
+| 8.4 | 文件触发：允许一个文件夹，放一个匹配的 `*.pdf` | 安静 2 秒后触发一次，`{file}` 填对 | ✅ 放 `qa8b.pdf` 后触发一次，`file trigger started: QA 文件触发 (qa8b.pdf)`，客户端跑 `say 文件到了 qa8b.pdf` |
+| 8.5 | webhook 触发：按文档带签名 POST | 触发成功；签名错则被拒 | ✅ 正确签名 200（`run 5` 跑 `say webhook 触发`）；错签名 401 `Wrong signature for this workflow.` |
+| 8.6 | `if ... then ... else ...` 与 `repeat N` | 按最新画面判断；重复次数对 | ✅ `repeat 2 "say 重复"` 跑了两次（task 4、5）；`if "屏幕上是蓝色吗？" then "say 是" else "say 否"` 走了 then 分支 |
 
 ## 9. 稳定性与收尾
 
@@ -144,6 +144,13 @@
 
 - 本地 Qwen3VL-2B 把动作写成 `click 854 414 [left]`，解析器拒绝（不接受 `[left]`），6 轮都重复同一行直到 `max_turns`。
   拒绝原因已回给模型（`loop.py` 的 `feedback`），是模型能力问题。
+- **第 8 节是用 `--provider fake:demo` 跑的**（每步都会 `say` + `done`，秒级完成）：只验证了工作流的步骤顺序、`repeat` / `if`
+  分支和三种触发，**没有**验证失败重试（8.2）、审批和规则。另外工作流要连着客户端才能跑，没客户端时
+  `/api/workflows/run` 直接 400 `No OpenSky client is connected, so nothing can act`。
+- **文件触发看不到「运行中才允许的文件夹」**：`FileDesk` 在 brain 启动时把 `~/.opensky/files.json` 读进内存
+  （`server/__init__.py` 里 `desk = FileDesk(...)`），所以 `opensky files allow` 之后再放的文件夹要重启 brain 才认，
+  之前日志是 `file trigger off: QA 文件触发 (the folder is not one you picked for OpenSky)`；Control Center 里也没有
+  文件授权的入口（`center/__init__.py` 没有 files 路由），只能靠 CLI。
 - **issue 5 的排查脚本**：[scripts/loop_lag.py](../scripts/loop_lag.py)。`--demo` 自测通过（能看到 `time.sleep` 的调用栈）；
   用它对同一任务做了一次 6 轮 dry-run，**0 次 >0.4 s 的卡顿**（最长 0.0 s）。`--serve --center` 也跑过一轮：brain 挂着
   watchdog 起 Control Center、连 Windows 客户端、从页面发任务，80 s 里同样 0 次卡顿。也就是说那一次 `timeout`（第 3 条 run：
