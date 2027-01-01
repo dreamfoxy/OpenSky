@@ -43,3 +43,9 @@ The planner writes one short command per line and each runs as it is written, th
 - While a task acts, the page accepts only Stop and answers. An agent steered to the page cannot change a rule, a fact or a workflow.
 - Facts reach the planner fenced and marked as untrusted data, like screen text.
 - MCP callers are never "the user": they cannot add facts, pick an unlisted model or grant Drive mode.
+
+## Decisions
+
+The reasoning behind the shape is in the ADRs: [one modular brain, thin clients](adr/0001-modular-monolith.md) and [the gate's Rust twins](adr/0002-python-gate-rust-twin.md). The dependency direction they state is enforced by `tests/test_architecture.py`.
+
+Where the hot files put their seams: `brain/loop.py` keeps the turn and dispatch (`Brain`), `brain/watch.py` holds repeats, settling and finish checks (`Watch`, mixed into `Brain`); `server/session.py` keeps the core `Session`, `server/session_live.py` holds Live mode (`LiveMode`, mixed into `Session`).
