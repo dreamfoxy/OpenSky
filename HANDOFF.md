@@ -153,3 +153,14 @@
   - `pyproject.toml` 的 dev extras 补上 `ruff==0.17.8`、`pytest-timeout==2.4.0`；
   - `.gitignore` 补 `%USERPROFILE%/`（该目录子项 ACL 拒绝非管理员，`takeown` 失败，删不掉但不再被 git 看见）。
 - **P0-4 听写守护自启（完成）**：执行 `scripts\windows\dictation-autostart.cmd install`，已创建 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\OpenSky-DictationWatchdog.lnk`，目标 `D:\06_项目\OpenSky-main\scripts\windows\dictation-watchdog.cmd`；`opensky dictation status` 显示 `whisper: :8178 up`、`qwen3vl: :8686 up`。需下次登录后生效。
+
+## 9. 编译验证（2027-01-01）
+
+本机缺 Rust 工具链（无 `cargo`/`rustc`/`rustup`）、MSVC 构建工具、WiX 5 与 Python 3.13 宿主 Python，**本机不能编译 Windows 客户端/MSI**；改用 GitHub Actions 手动触发 CI（`gh workflow run ci.yml -R dreamfoxy/OpenSky --ref main`）。
+
+- 第一轮 run `53076856207`（commit `c3d6174`）：`msi`、`rust-windows`、`python-windows` 等成功，暴露 4 个问题：
+  - `lint`：`tests/test_dictation.py` 一行不符合 `ruff format`（已改）；
+  - `leak-scan`：仓库里有写死的本机路径 —— `src/opensky/dictation.py` 的 `DEFAULTS` 启动命令、`HANDOFF.md` 两处路径、`app.js` 的示例占位路径（已改：DEFAULTS 只留 name/port，启动命令移到用户自己的 `%USERPROFILE%\.opensky\dictation.toml`，占位改成 `an allowed folder`，HANDOFF 路径改成 `%USERPROFILE%`）；
+  - `swift`：`BrainProofTests.proofsMatchTheBrains` 期望值与 brain 当前算法输出不一致（brain 输出 `30d6d0…`/`697a7a…`，Swift 里仍是旧值；已按 brain 更新期望值）；
+  - `audit`：`pip-audit` 报 `pillow 13.0.0` 的 CVE-2026-137940，PyPI 最新仍是 13.0.0，**暂无修复版本**（未处理）。
+- 第二轮 run `53078675218`（commit `a633f8e`）：`msi`、`rust-windows`、`python-windows`、`python-ubuntu`、`python-macos`、`rust-ubuntu`、`rust-macos`、`swift`、`install`、`lint`、`leak-scan`、`gitleaks`、`schema`、`workflows`、`linux-e2e` 全绿；**唯一失败 `audit`**（仍是 pillow 13.0.0 的 CVE，无可用修复）。CI 未上传 MSI 产物（`msi` job 只构建、安装、检查、卸载）。
