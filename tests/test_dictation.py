@@ -97,12 +97,14 @@ def test_a_service_without_a_command_is_reported_down():
 def test_the_defaults_name_both_services_and_their_ports(tmp_path):
     services = load_services(tmp_path / "dictation.toml")
     assert {(s.name, s.port) for s in services} == {("whisper", 8178), ("qwen3vl", 8686)}
-    assert all(s.command for s in services)
+    assert all(s.command == [] for s in services)
 
 
 def test_dictation_toml_overrides_the_defaults(tmp_path):
     path = tmp_path / "dictation.toml"
-    path.write_text('[[service]]\nname = "whisper"\nport = 9178\ncommand = ["C:\\\\x\\\\start.cmd"]\n', encoding="utf-8")
+    path.write_text(
+        '[[service]]\nname = "whisper"\nport = 9178\ncommand = ["C:\\\\x\\\\start.cmd"]\n', encoding="utf-8"
+    )
     services = load_services(path)
     assert len(services) == 1
     assert services[0].name == "whisper" and services[0].port == 9178

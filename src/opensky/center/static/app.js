@@ -421,7 +421,7 @@ function editWorkflow(w, data) {
   const kind = (w.trigger && w.trigger.kind) || "";
   const triggerSel = h("select", { id: "wf-trigger", onchange: () => drawTrigger() },
     [["", "When I run it"], ["file", "When a new file arrives"], ["webhook", "When another program calls a webhook"]].map(([v, t]) => h("option", { value: v, selected: v === kind }, t)));
-  const folder = h("input", { value: w.trigger?.folder || "", placeholder: "C:\\Users\\me\\Documents\\Inbox", "aria-label": "Folder" });
+  const folder = h("input", { value: w.trigger?.folder || "", placeholder: "an allowed folder", "aria-label": "Folder" });
   const pattern = h("input", { value: w.trigger?.pattern || "*", placeholder: "*.pdf", "aria-label": "File pattern" });
   const tokenBox = h("input", { value: w.trigger?.token || "", readOnly: true, "aria-label": "Signing token" });
   const fileBox = h("div", {}, h("div", { class: "row" }, folder, pattern),

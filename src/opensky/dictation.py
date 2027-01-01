@@ -30,19 +30,12 @@ CHECK_TIMEOUT = 2.0
 START_GRACE = 20.0  # how long a freshly launched service gets to answer
 POLL = 5.0  # default seconds between checks in `watch`
 
-# The dictation chain on this machine, used when no dictation.toml exists.
-# Paths are outside the repo on purpose: these are the user's own services.
+# The dictation chain's two services, used when no dictation.toml exists.
+# The start commands belong to the user's own setup (they live outside the
+# repo), so they are read from dictation.toml and never shipped here.
 DEFAULTS: list[dict] = [
-    {
-        "name": "whisper",
-        "port": 8178,
-        "command": [r"C:\Users\17807\WorkBuddy\2026-12-30-16-24-46\faster-whisper-server\start-stt.cmd"],
-    },
-    {
-        "name": "qwen3vl",
-        "port": 8686,
-        "command": [r"C:\Users\17807\WorkBuddy\2026-12-21-20-47-26\locmodel-start\start_locmodel_qwen.bat"],
-    },
+    {"name": "whisper", "port": 8178},
+    {"name": "qwen3vl", "port": 8686},
 ]
 
 

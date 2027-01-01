@@ -17,7 +17,7 @@
 
 当前目标是在 Windows 控制中心用本机 faster-whisper 中文听写，把文字填入可编辑草稿；按钮、F8 按住松开、F9 连续听写、Esc 停止和关页释放麦克风与连接均需可用，只有本人确认才运行。
 
-当前链路为：麦克风 → faster-whisper-small（CPU，127.0.0.1:8178）→ OpenSky（decider=local）→ Qwen3-VL-2B（Arc B580，127.0.0.1:8686）。配置 `C:\Users\17807\.config\opensky\config.toml` 已核对：`provider=openai-compatible:D:/AI-Models/Qwen3VL-2B-Instruct-Q8_0.gguf`、`decider=local`、`stt=whisper-local`、`stt_language=zh`、`base_urls.openai-compatible=http://127.0.0.1:8686/v1`。控制中心 F8/F9 听写已改为由本地 Python helper 录音并调用 `127.0.0.1:8178`。用户已用真实麦克风验收并确认“识别正确，已经可用”。上一轮 Windows 内置/WinRT 路线及低置信度候选要求不再用于当前链路。
+当前链路为：麦克风 → faster-whisper-small（CPU，127.0.0.1:8178）→ OpenSky（decider=local）→ Qwen3-VL-2B（Arc B580，127.0.0.1:8686）。配置 `%USERPROFILE%\.config\opensky\config.toml` 已核对：`provider=openai-compatible:D:/AI-Models/Qwen3VL-2B-Instruct-Q8_0.gguf`、`decider=local`、`stt=whisper-local`、`stt_language=zh`、`base_urls.openai-compatible=http://127.0.0.1:8686/v1`。控制中心 F8/F9 听写已改为由本地 Python helper 录音并调用 `127.0.0.1:8178`。用户已用真实麦克风验收并确认“识别正确，已经可用”。上一轮 Windows 内置/WinRT 路线及低置信度候选要求不再用于当前链路。
 
 ## 2. 已完成改动清单
 
@@ -50,7 +50,7 @@
   - 已排除带/不带 Dictation 约束、默认/零初始超时、控制台 MTA 与 STA+WinForms 消息循环等因素；`RecognizeWithUIAsync` 也返回 `Unknown`、`Confidence=Rejected`、文本长度 0。
   - Windows 全局麦克风权限与桌面应用 `NonPackaged` 麦克风权限均为 Allow；`Default` 与 `Communications` 默认录音端点都是 XIBERIA DM02；旧 `Speech` 与 `Speech_OneCore` 的 AudioInput 也指向该麦克风；`speech.platform.bing.com:443` 可连。英文听写语言包未安装（`0x800455BC`），本机只支持 `zh-Hans-CN`，`SupportedTopicLanguages` 与 `SupportedGrammarLanguages` 均为 `zh-Hans-CN`。
   - 以上探针只输出置信度、字数和相似度，未输出或保存真实听写文本。WinRT 未返回任何可用识别结果，因此真人准确率无法评分，不能宣称达到 Win+H。
-- 2026-12-30 用户提供 `C:\Users\17807\WorkBuddy\2026-12-30-16-24-46\SpeechOfflineKit`。按它指出的包标识要求，把探针注册为本地 MSIX 包 `OpenSkyVoiceProbe_svxx7g3jeaa1j`（清单含 `runFullTrust` 与 `DeviceCapability microphone`）；用户授权后开启 Windows 开发者模式。结果：
+- 2026-12-30 用户提供本机 WorkBuddy 目录下的 SpeechOfflineKit（路径含用户名，此处省略）。按它指出的包标识要求，把探针注册为本地 MSIX 包 `OpenSkyVoiceProbe_svxx7g3jeaa1j`（清单含 `runFullTrust` 与 `DeviceCapability microphone`）；用户授权后开启 Windows 开发者模式。结果：
   - 无包标识的控制台探针不行；有包标识但无窗口的后台进程，连续会话 `StartAsync` 后立即回 `Idle`。
   - 有包标识并显示前台窗口时进入 `Capturing`。离线列表语法（ListConstraint）复测成功：用户朗读“请把今天的会议纪要整理成三条重点”一遍，`result 1 status=Success matched=True similarity=100% expected-length=16 actual-length=16 confidence=High alternates=1`。
   - 同样有包标识+前台窗口下，TopicConstraint 在线 Dictation 仍只出现 `TooLoud`/`TooQuiet` 后 `UserCanceled`，无结果；自由听写不可用。
