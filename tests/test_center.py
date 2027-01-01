@@ -312,6 +312,32 @@ def test_the_center_keeps_the_port_it_asked_for_when_it_is_free():
         sock.close()
 
 
+def test_asking_the_center_for_port_zero_reports_the_port_it_got():
+    from opensky.server import _bind_center
+
+    sock, got = _bind_center(0)
+    try:
+        assert got != 0
+        assert sock.getsockname()[1] == got
+    finally:
+        sock.close()
+
+
+def test_when_every_center_port_is_taken_the_error_names_the_center(monkeypatch):
+    import socket
+
+    import opensky.server as server
+
+    taken = socket.create_server(("127.0.0.1", 0))
+    port = taken.getsockname()[1]
+    monkeypatch.setattr(server, "CENTER_PORT_TRIES", 1)
+    try:
+        with pytest.raises(server.CenterPortsBusy, match="no free Control Center port"):
+            server._bind_center(port)
+    finally:
+        taken.close()
+
+
 def test_a_dictation_page_that_is_already_gone_closes_without_a_traceback():
     from starlette.websockets import WebSocketDisconnect
 

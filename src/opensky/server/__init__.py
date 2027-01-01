@@ -21,7 +21,7 @@ import sqlite3
 import struct
 import sys
 import tempfile
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, nullcontext, suppress
 from pathlib import Path
 
 from websockets.asyncio.server import ServerConnection, serve as listen
@@ -281,11 +281,12 @@ class Hub:
             result = {"error": str(exc)}
         except Exception:
             result = {"error": "control request failed"}
-        try:
+        with suppress(ConnectionResetError, BrokenPipeError, OSError):
+            # The caller may give up (or the brain exit) before the answer is
+            # written; that is its choice, not an unhandled server error.
             writer.write(json.dumps(result).encode() + b"\n")
             await writer.drain()
-        finally:
-            writer.close()
+        writer.close()
 
 
 class _WindowsControl:
@@ -351,6 +352,11 @@ def ws_logger() -> logging.Logger:
 CENTER_PORT_TRIES = 10
 
 
+class CenterPortsBusy(OSError):
+    """Every port the Control Center tried is in use. Its own failure, not the
+    brain port's (the CLI says a different thing for that one)."""
+
+
 def _bind_center(port: int) -> tuple[socket.socket, int]:
     """The Control Center socket: `port`, or the next free port, because 8777
     is a common default of other programs and the brain itself is fine. A
@@ -358,11 +364,15 @@ def _bind_center(port: int) -> tuple[socket.socket, int]:
     busy = (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", errno.EADDRINUSE))
     for candidate in range(port, port + CENTER_PORT_TRIES):
         try:
-            return socket.create_server(("127.0.0.1", candidate)), candidate
+            sock = socket.create_server(("127.0.0.1", candidate))
+            return sock, sock.getsockname()[1]  # an asked-for 0 is a real port
         except OSError as exc:
             if exc.errno not in busy:
                 raise
-    raise OSError(errno.EADDRINUSE, f"no free Control Center port in {port}..{port + CENTER_PORT_TRIES - 1}")
+    raise CenterPortsBusy(
+        f"no free Control Center port in {port}..{port + CENTER_PORT_TRIES - 1}: "
+        "all are in use; pass --center-port to pick another starting port"
+    )
 
 
 @asynccontextmanager
@@ -380,9 +390,13 @@ async def control_center(hub, port, pinned, on_ready):
     if open_port != port:
         print(f"note: Control Center port {port} is already in use: using {open_port}", flush=True)
         center.port = open_port
-    server = create_server(center.app())
-    server.install_signal_handlers = lambda: None  # type: ignore[attr-defined]
-    web = asyncio.create_task(server._serve([sock]))  # serve() would take over Ctrl+C
+    try:
+        server = create_server(center.app())
+        server.install_signal_handlers = lambda: None  # type: ignore[attr-defined]
+        web = asyncio.create_task(server._serve([sock]))  # serve() would take over Ctrl+C
+    except BaseException:
+        sock.close()  # the web server never took it, so its exit would not close it
+        raise
     schedule = asyncio.create_task(run_schedule(hub.book, hub.runner, lambda line: print(line, flush=True)))
     from ..files import FileDesk
 

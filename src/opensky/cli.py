@@ -1796,7 +1796,7 @@ def offer_center(center, open_browser: bool) -> None:
 
 
 def cmd_serve(args):
-    from .server import serve
+    from .server import CenterPortsBusy, serve
 
     cfg = _config_from_args(args)
     if getattr(args, "runs_dir", None):
@@ -1840,6 +1840,10 @@ def cmd_serve(args):
         )
     try:
         asyncio.run(serve(args.host, args.port, cfg, **center))
+    except CenterPortsBusy as exc:
+        # The brain's own port may be fine; every Control Center candidate is taken.
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     except OSError as exc:
         # 48 on macOS, 98 on Linux; Windows sockets report WSAEADDRINUSE (10048).
         if exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):
