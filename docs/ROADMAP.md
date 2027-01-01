@@ -10,7 +10,7 @@ Control Center, approvals with pictures, workflows with a schedule, app rules, a
 
 | Item | Why | Effort | Risk |
 |---|---|---|---|
-| Run the Windows client on real PCs | The Windows capture and input code has only been type-checked. This is OpenSky's most promising platform | Large | Unknown bugs in capture and input |
+| Run the Windows client on real PCs ([checklist](WINDOWS_QA.md)) | The Windows capture and input code has only been type-checked. This is OpenSky's most promising platform | Large | Unknown bugs in capture and input |
 | Build and test the Mac app as OpenSky | The rename and new colors were made without a Mac | Small | Build errors, permission prompts |
 | Signing: update key, Windows certificate, Apple Developer ID | Without them systems warn, and updates stay off | Medium, paid | Losing a key |
 | Settle the name | Another open-source desktop agent is already called Opensky | Small now, large later | Confusion, trademark |
