@@ -85,12 +85,15 @@ def test_esc_twice_during_typing_still_stops_the_run_with_its_own_reason():
     assert [(e.kind, e.text) for e in backend.posted] == [("unicode", "x" * 20)]
 
 
-def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s, pace_s=0.03):
+def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s, pace_s=0.03, wait_for_key=False):
     """
     Return). The monitor's callback for one more key runs delay_s after the
     prompt returned, on the tap thread as on a real Mac, while the backend
     types 20 characters per chunk, pace_s apart (the event loop is blocked
-    while it posts one). Fake input only."""
+    while it posts one). `wait_for_key`: the loop blocks after the first
+    chunk until the timer thread has queued the key's callback, so a slow
+    runner cannot spend the whole line before the key is delivered. The
+    event still carries its intended press time. Fake input only."""
     script = 'type "' + "x" * 45 + '"\n'
     brain, provider, backend, _ = make(
         script, decider=FakeDecider({"risk": 4}), dry_run=False, max_turns=1, app_response_timeout_s=0.01
@@ -99,6 +102,18 @@ def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s, pace_s=0.03
     brain.gate.live = True
     timers = []
     holder = {}
+    pressed_sent = threading.Event()
+
+    def send_the_key(pressed):
+        # Set after handle() returns, which is after the monitor's callback
+        # was queued on the loop: a waiter cannot run on before it.
+        try:
+            # With wait_for_key the press time is the delivery time: starting
+            # the timer thread can take longer than delay_s, and the intended
+            # time would then read as pressed before the prompt closed.
+            holder["monitor"].handle("key_down", keycode, False, None if wait_for_key else pressed)
+        finally:
+            pressed_sent.set()
 
     async def confirm(cmd, verdict):
         # terminal_confirm waits on input() in a thread: the loop handles the
@@ -109,7 +124,7 @@ def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s, pace_s=0.03
         # a slow machine, so the event carries its intended press time, as the
         # monitor stamps a real key when the OS delivers it.
         pressed = time.monotonic() + delay_s
-        timer = threading.Timer(delay_s, holder["monitor"].handle, ("key_down", keycode, False, pressed))
+        timer = threading.Timer(delay_s, send_the_key, (pressed,))
         timers.append(timer)
         timer.start()
         return True
@@ -120,6 +135,8 @@ def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s, pace_s=0.03
     def paced(event):
         post(event)
         if event.kind == "unicode":
+            if wait_for_key:
+                pressed_sent.wait(timeout=10)
             time.sleep(pace_s)
 
     backend.post = paced
@@ -183,7 +200,7 @@ def test_another_key_the_busy_loop_handles_late_is_still_a_takeover():
 @pytest.mark.parametrize("delay_s", [0.01, 0.03])
 def test_another_key_just_after_the_prompt_still_interrupts_the_line(delay_s):
     # "a" (keycode 0) inside the 0.1 s window is a takeover, not the answer.
-    brain, backend, result = approved_type_line_with_a_key_after_the_prompt(0, delay_s)
+    brain, backend, result = approved_type_line_with_a_key_after_the_prompt(0, delay_s, wait_for_key=True)
     assert len("".join(e.text for e in backend.posted)) < 45
     assert brain.takeovers == 1 and result.status == "stopped"
 
