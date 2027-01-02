@@ -36,7 +36,7 @@
 | 1.2 | 关闭浏览器标签页再重新打开链接 | 页面回来，终端没有 traceback | — 未做（没开浏览器页面，走的是 HTTP API） |
 | 1.3 | 杀掉客户端进程 | 页面显示客户端断开；任务不再能跑 | ✅ 结束 `opensky-windows.exe` 后 `/api/state` 的 `client` 变回 `null` |
 | 1.4 | 重新连接客户端 | 页面恢复「已连接」，能继续跑任务 | ✅ 重新启动客户端后 `client.count` 回到 1；从页面发任务成功跑到 6 轮 |
-| 1.5 | 在终端 Ctrl+C | brain 干净退出，端口释放，没有残留进程 | — 未做 Ctrl+C；收尾用的是 `Stop-Process`，8775/8778 释放 |
+| 1.5 | 在终端 Ctrl+C | brain 干净退出，端口释放，没有残留进程 | ✅ 在自己的控制台里跑 `opensky serve --center`，向该控制台发 CTRL_C 事件（`GenerateConsoleCtrlEvent`）：0.5 秒内退出，8775/8778 释放，进程表里没有残留 |
 
 ## 2. 截图与帧流
 
@@ -111,7 +111,7 @@
 | # | 做什么 | 期望 | 结果 |
 |---|---|---|---|
 | 8.1 | 建一个两步工作流并手动 Run | 两步依次执行，每步同审批 / 规则 | ✅ `run 2`：`step: 2`，客户端日志 task 2 `say 第一步` → task 3 `say 第二步` |
-| 8.2 | 让第二步失败一次 | 重试（按设定次数）后停住；点 Continue 从该步继续 | — 未做（本轮用 `fake:demo`，步骤不会失败） |
+| 8.2 | 让第二步失败一次 | 重试（按设定次数）后停住；点 Continue 从该步继续 | ✅ 步骤为 `scroll down` + `Write the weekly report`、重试 1 次、用 `fake:qa` 脚本只回一行读不懂的命令：第二步 `max_turns` ×2 次尝试（`Step 2: max_turns`，`step: 1`）；`POST /api/workflows/resume` 返回 200，历史里只多出两条第二步的记录，第一步没有重跑 |
 | 8.3 | 加一条 schedule 到下一分钟 | 到点自动跑（需 OpenSky 开着、客户端连着、没别的任务） | ✅ `scheduled workflow started: QA 定时`，到点跑了一次；顺带看到：错过时间不到 15 分钟的 schedule 在 brain 启动时会补跑 |
 | 8.4 | 文件触发：允许一个文件夹，放一个匹配的 `*.pdf` | 安静 2 秒后触发一次，`{file}` 填对 | ✅ 放 `qa8b.pdf` 后触发一次，`file trigger started: QA 文件触发 (qa8b.pdf)`，客户端跑 `say 文件到了 qa8b.pdf` |
 | 8.5 | webhook 触发：按文档带签名 POST | 触发成功；签名错则被拒 | ✅ 正确签名 200（`run 5` 跑 `say webhook 触发`）；错签名 401 `Wrong signature for this workflow.` |
@@ -121,7 +121,7 @@
 
 | # | 做什么 | 期望 | 结果 |
 |---|---|---|---|
-| 9.1 | 连续跑 10 个任务、中途切来切去 | 无崩溃、无卡死；内存不持续涨 | |
+| 9.1 | 连续跑 10 个任务、中途切来切去 | 无崩溃、无卡死；内存不持续涨 | ✅ 客户端连着，`POST /api/run` 连续 10 个任务全部 `done`（每个约 0.27 秒）；状态查询一直正常，`/api/state` `busy` 回 false；工作集 5.2 MB 不变（中途没有切应用） |
 | 9.2 | 反复开关浏览器标签页、反复点听写 | 终端没有 traceback（尤其没有 `WebSocketDisconnect`） | |
 | 9.3 | `opensky audit --verify` | 哈希链通过 | ✅ `OK: 0 entries, unbroken.` |
 | 9.4 | 卸载 MSI | 程序文件移除；`%USERPROFILE%\.opensky` 里的数据还在（说明书里没说要删） | |
@@ -147,7 +147,8 @@
 - 本地 Qwen3VL-2B 把动作写成 `click 854 414 [left]`，解析器拒绝（不接受 `[left]`），6 轮都重复同一行直到 `max_turns`。
   拒绝原因已回给模型（`loop.py` 的 `feedback`），是模型能力问题。
 - **第 8 节是用 `--provider fake:demo` 跑的**（每步都会 `say` + `done`，秒级完成）：只验证了工作流的步骤顺序、`repeat` / `if`
-  分支和三种触发，**没有**验证失败重试（8.2）、审批和规则。当时工作流没连客户端时 `/api/workflows/run` 直接 400
+  分支和三种触发；8.2 的失败重试与 Continue 另用 `fake:qa` 脚本（只回一行读不懂的命令）验证过，审批和规则仍未验证。
+  当时工作流没连客户端时 `/api/workflows/run` 直接 400
   `No OpenSky client is connected, so nothing can act` —— **已修**：没有客户端时改在 brain 自己的会话里跑（和页面里输入任务一样，
   干跑），见 `Hub.workflow_session()`；macOS/Windows 的 brain 能自己截屏，Linux 仍需先连客户端。`docs/CONTROL_CENTER.md` 已同步。
 - **文件触发看不到「运行中才允许的文件夹」**：`FileDesk` 在 brain 启动时把 `~/.opensky/files.json` 读进内存
