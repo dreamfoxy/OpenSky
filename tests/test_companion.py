@@ -335,6 +335,7 @@ def test_insert_limit_matches_the_app():
 
     async def run():
         async with client() as (ws, s):
+            await send(ws, "client.state", **FIELD_FOCUS)  # a known text field: the gate does not ask
             await send(ws, "answer.insert", text=thumb * 1000 + "x")
             await until(ws, "error", code="bad_event")
             await send(ws, "answer.insert", text=thumb * 1000)

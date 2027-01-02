@@ -159,6 +159,7 @@ def test_a_target_that_does_not_come_back_refuses_the_line_and_types_nothing(mon
 def test_no_prompt_no_refocus():
     front = FakeFront(front=TERMINAL)
     brain, sink, ks, sent_front = cli_brain(front, risk=0)
+    brain._focus = dict(role="AXTextField", title="Note")  # a known text field: the score decides
     dispatch(brain, 'type "hello"')
     assert front.reads == 0 and front.activated == []
     assert sink.sent == [('type "hello"', False)]
@@ -170,6 +171,7 @@ def test_the_refocus_happens_once_per_prompt():
     dispatch(brain, 'type "one"')
     front.front = TERMINAL  # anything after the refocus is the planner's own doing
     brain.gate.decider = FakeDecider({"risk": 0})
+    brain._focus = dict(role="AXTextField", title="Note")  # a known text field: the score decides
     dispatch(brain, 'type "two"')
     assert front.activated == [TARGET]
     assert sent_front == [TARGET, TERMINAL]
@@ -350,6 +352,7 @@ def next_turn_types(brain, front):
     """The run goes on after the idle wait: a keyboard line, no prompt."""
     brain.interrupted.clear()
     front.front = TERMINAL
+    brain._focus = dict(role="AXTextField", title="Note")  # a known text field: the score decides
     return dispatch(brain, 'type "hello"')
 
 

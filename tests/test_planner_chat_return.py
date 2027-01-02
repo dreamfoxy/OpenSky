@@ -114,6 +114,9 @@ def test_return_in_a_chat_box_asks_with_no_model_decider_and_no_send_word(monkey
 
 
 def test_return_with_unknown_focus_still_asks(monkeypatch):
+    """Typing into an unreported focus asks first: the gate cannot tell the
+    field, so neither the `type` nor the Return behind it runs (Windows QA
+    5.3)."""
     ran, asked = run(
         monkeypatch,
         [MESSAGE, SEND],
@@ -122,8 +125,8 @@ def test_return_with_unknown_focus_still_asks(monkeypatch):
         decider="fake",
         risk=0.1,
     )
-    assert asked == [(1, "press return (the focused element is unknown)")]
-    assert "press return" not in ran
+    assert asked == [(0, 'type "omw" (the focused element is unknown)')]
+    assert "press return" not in ran and 'type "omw"' not in ran
 
 
 def test_a_send_word_in_the_task_still_makes_the_offline_check_ask_at_the_click(monkeypatch):

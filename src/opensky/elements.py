@@ -176,6 +176,8 @@ def parse_table(data: dict) -> ElementTable:
                 el[k] = v
         if e.get("enabled") is False:
             el["enabled"] = False
+        if e.get("secure") is True:
+            el["secure"] = True  # UIA IsPassword: the gate asks on this mark
         if e.get("layer") in LAYERS:
             el["layer"] = e["layer"]
         out[n] = el

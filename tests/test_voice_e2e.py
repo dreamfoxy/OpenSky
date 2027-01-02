@@ -146,6 +146,13 @@ class Client:
                 self.events.append(ev)
                 if ev["type"] == "computer.commands":
                     asyncio.create_task(self.ack(ev["data"]["cmds"]))
+                elif ev["type"] == "confirm.request":
+                    # This client reports no focused field, so typing asks.
+                    # The user says yes.
+                    asyncio.create_task(self.approve(ev["data"]))
+
+    async def approve(self, q):
+        await self.send("confirm.reply", confirm_id=q["confirm_id"], approved=True)
 
     async def ack(self, cmds):
         from websockets.exceptions import ConnectionClosed

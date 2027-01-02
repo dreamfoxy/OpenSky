@@ -94,6 +94,9 @@ def _run(s, script, task="fill the form"):
         s.emit, s.request = emit, request
         try:
             brain = s.brain(model=FakeProvider(script=script))
+            # A known text field has focus: these tests are about line length,
+            # not about the gate asking where the text would go.
+            brain._focused = lambda: [{"role": "AXTextField", "title": "Note"}]
             result = await brain.run(task)
             return result, brain
         finally:
