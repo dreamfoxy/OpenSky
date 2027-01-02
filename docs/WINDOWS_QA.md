@@ -198,7 +198,8 @@
 
 参考同源代码的 `walidboulanouar/freefall` PR #2309「Ask before typing into a credential field, whatever the score」
 （floor 注释承诺 credentials 永远要问，却没实现）与 OpenSkydive 的「the AI never types a password」（打字前按
-`secure` 拒绝）。Windows 客户端从不上报 `ax_focus`（`clients/protocol/src/brain.rs` 的 `AxFocus` 全仓仅定义），
+`secure` 拒绝）。Windows 客户端从不上报 `ax_focus`（`clients/protocol/src/brain.rs` 的 `AxFocus` 全仓仅定义；
+**第三轮已补上**，见下），
 所以只改 `_plan()` 不够，gate 侧另加了「字段未知就问」的兜底：
 
 - `src/opensky/safety/gate.py`：
@@ -218,8 +219,9 @@
   `tests/test_planner_chat_return.py` 1 处）的「无焦点 `type` 直接 allow」预期 —— 现在它会先问。
 - 真机复验（2027-01-02，Chrome `--private chrome` + 本地 `<input type=password>` 页）：`type "secret123"`
   → 弹确认 `the focused element is unknown`（60 秒）；回答拒绝 → `status: stopped`，没有字符落进密码框。
-  已知限制：因为 Windows 客户端不报 `ax_focus`，同机的普通文本框 `type` 也会弹确认（原因同样是「不知道聚焦
-  在哪个字段」）；要细粒度区分需让 Windows 客户端上报 `ax_focus`（Rust 侧改动，尚未做）。
+  已知限制：当时 Windows 客户端不报 `ax_focus`，同机的普通文本框 `type` 也会弹确认（原因同样是「不知道聚焦
+  在哪个字段」）。**已解决**：客户端现在上报 `ax_focus`（真机验证见「修复记录：2027-01-02 第三轮」第 4 条），
+  前台文本框不再弹确认；后台读不到焦点时仍照旧要问。
 
 ### 修复记录：2027-01-02 第三轮（4 项）
 
@@ -229,7 +231,8 @@
    于是命令报 `ok`。修法：当焦点窗口就是框架窗时，改投给它的文本子控件（`winlist::text_field`：
    `Edit`/`RichEdit*`/`Scintilla`），没有这样的子控件仍走原路。真机验证：最小化记事本后用
    `PostMessage(WM_CHAR)` 直接发给 `RichEditD2DPT` 子窗，UIA 读出 3 → 6 个字符，落字成功。
-   注：本机仍无 MSVC 链接器，客户端只能过 `rustfmt --check`，**没有重新构建 exe 复验**。
+   注：2027-01-02 已用 GNU 目标重新编译并用新 exe 真机复验（见「构建与复验：无 MSVC 时」）：
+   后台 `type "hello 123"` 第一次就落字，记事本 UIA 读出 `hello 123`。
 2. **`block → ask` 后首条命令 `no_frame_mapping`**：`session.rs` 的 blocked 分支原来只 `return`（不存帧），
    brain 的 `FrameRing` 里还留着 block 之前的旧帧，解封后第一条命令用旧 seq 去查新帧的映射。
    现在 blocked 分支会 `ring.clear()`，`brain/loop.py::run()` 把 `blocked_app()` 判断移到 `wait_first`
@@ -244,7 +247,31 @@
    属于 target 进程的那个**（后台应用 Windows 不给焦点报告 → `None` → brain 照旧当作未知焦点去问）；
    角色带 `secure` 标记（`IsPassword`）。`Client::report_state()` 在抓帧后与每条命令后发 `client.state`，
    `ax_focus.after_cmd` 是最近一条跑完的命令 id。`clients/protocol/src/lib.rs` 的 `ClientState` 补
-   `ax_focus`/`frames_held`/`frames_held_since` 三个字段。**未编译验证**（无链接器）。
+   `ax_focus`/`frames_held`/`frames_held_since` 三个字段。真机复验（新 exe，前台记事本）：brain 收到的
+   `client.state` 里 `ax_focus = {after_cmd: c_000000000001, role: document, title: 文本编辑器}`；
+   此时 `type "fg three"` **没有弹确认**直接执行（brain 认得焦点是文本框）。后台时 `ax_focus` 仍为
+   `null`（Windows 不给后台焦点），照旧弹确认。
+
+## 构建与复验：无 MSVC 时（2027-01-02）
+
+本机没有 Visual Studio / Windows Kits（无 `link.exe`）。可走 GNU 目标：
+
+1. `rustup toolchain install 1.98.1-x86_64-pc-windows-gnu`（宿主也用 GNU，自带的 `rust-mingw`
+   只提供 CRT 目标文件，不提供链接器）。
+2. 用 zig 当链接器：`zig cc -target x86_64-pc-windows-gnu`（`ziglang` 装在 `.venv` 里）。
+   rustc 传的 `crt2.o`、`-lmsvcrt`、`-l:libpthread.a` 和 proc-macro 的 `.def` 导出表 zig 不认，
+   用一个转发脚本去掉它们，并在 `-shared` 时补 `--export-all-symbols`；rustc 的参数在
+   `@…/linker-arguments` 响应文件里，要先展开，再写一份响应文件交给 zig（命令行会超长）。
+3. `dlltool` 用 `zig dlltool`：编一个小的 `dlltool.exe` 转发器，放进 `PATH`（`windows-*` crate
+   的 raw-dylib 需要它）。
+4. 构建：`CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=<转发脚本> cargo +1.98.1-x86_64-pc-windows-gnu
+   build --target x86_64-pc-windows-gnu -p opensky-windows --locked`。
+5. `cargo +1.98.1-x86_64-pc-windows-gnu test --target x86_64-pc-windows-gnu --workspace --locked`
+   全绿（`session_fake` 的假 brain 现在跳过客户端自动发的 `client.state`）。
+
+复验结果（`opensky-windows.exe`，`--stay --mode background --private Notepad`）：
+后台 `type "hello 123"` 需确认一次（焦点未知），批准后落字；记事本置前后 `type "fg three"`
+无确认直接落字。构建产物在 `clients/target/x86_64-pc-windows-gnu/debug/`。
 
 ## 已知限制（这些不是 bug，别记进失败）
 

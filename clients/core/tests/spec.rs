@@ -158,6 +158,9 @@ fn client_payloads_fit_the_spec() {
             frontmost_app: None,
             pointer: Point { x: 1.0, y: 2.0 },
             drive_consent: Some(false),
+            ax_focus: None,
+            frames_held: None,
+            frames_held_since: None,
         },
     );
     let me = TargetBinding { pid: 1, start_time: 2 };

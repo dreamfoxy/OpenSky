@@ -42,12 +42,34 @@ impl Brain {
         }
     }
     fn expect(&mut self, kind: &str) -> Value {
-        let (k, d) = self.next();
-        assert_eq!(k, kind, "{d}");
-        d
+        loop {
+            let (k, d) = self.next();
+            if k == kind {
+                return d;
+            }
+            // The client reports its own state after every command batch and
+            // capture; only an explicit "client.state" expectation wants it.
+            if k == "client.state" {
+                continue;
+            }
+            assert_eq!(k, kind, "{d}");
+        }
     }
     fn idle(&mut self) -> bool {
-        self.0.recv(Duration::from_millis(20)).unwrap().is_none()
+        loop {
+            match self.0.recv(Duration::from_millis(20)).unwrap() {
+                None => return true,
+                Some(Incoming::Text(t)) => {
+                    let v: Value = serde_json::from_str(&t).unwrap();
+                    // The client's own state reports are not "something else".
+                    if v["type"] == "client.state" {
+                        continue;
+                    }
+                    return false;
+                }
+                Some(_) => return false,
+            }
+        }
     }
 }
 
