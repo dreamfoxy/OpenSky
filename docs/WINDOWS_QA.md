@@ -78,11 +78,11 @@
 | # | 做什么 | 期望 | 结果 |
 |---|---|---|---|
 | 5.1 | 让它发送一条消息 / 邮件 | 弹出确认，带目标位置标注的截图 | 🟡 `type "hello 123"` 触发了确认（`/api/state` 的 `question` 出现、桌面通知也弹了），批准后任务继续。不是发送消息场景；`picture: false`（`type` 没有屏幕位置，没标注截图） |
-| 5.2 | 让它删除文件或关闭应用 | 弹出确认 | |
-| 5.3 | 让它往密码框里打字 | 弹出确认；密码框的值从不被读取 | |
+| 5.2 | 让它删除文件或关闭应用 | 弹出确认 | ✅ `press alt+f4` → 确认 `quits or closes: f4+option`；批准后 background 模式拒绝带修饰键的快捷键（`bad_command: shortcuts with modifiers need drive mode on Windows`），所以没真关掉。删除文件未测 |
+| 5.3 | 让它往密码框里打字 | 弹出确认；密码框的值从不被读取 | ❌ **没弹确认**。Chrome 本地页 `<input type=password>`（UIA `IsPassword=True`、名字 `Password:`）：`type "secret123"`（无空格）`verdict: allow`，9 个字符落进密码框。换成带空格的 `type "secret 456"` 才会弹确认（理由 `the focused element is unknown`）。根因见「本轮发现」；密码值本身没被读（`clients/windows/src/uia.rs:141` 对 `is_password` 置 `None`） |
 | 5.4 | 弹出确认后不动它 | 60 秒后算「否」，任务不是被当成同意 | ✅ 不发 `/api/answer`：60.02 秒后任务以 `denied: … (not confirmed)` 结束，`status: stopped`，什么都没打进去 |
 | 5.5 | 在页面上点「拒绝」 | 该步停止，后续不偷偷继续 | ✅ `POST /api/answer {"approved": false}` → `status: stopped`，摘要 `denied: the focused element is unknown (not confirmed)`，没有后续步骤 |
-| 5.6 | Settings > Safety 关掉确认后再跑 5.1 | 不再询问（追问：关掉后是否立刻生效） | |
+| 5.6 | Settings > Safety 关掉确认后再跑 5.1 | 不再询问（追问：关掉后是否立刻生效） | ✅ config `confirmations = false` 后重启：本该弹确认的 `type "hello 123"` 直接 `ok`、无 `question`。**不立刻生效**（改 config 要重启 brain）；且 Control Center 设置页没有这个开关（`SETTINGS_KEYS` 不含 `confirmations`，`POST /api/settings {"confirmations": false}` 回 `400 unknown setting confirmations`），只有 owner app 能在连接时关（`session.py:445-449`） |
 
 ## 6. 权限规则
 
@@ -91,7 +91,7 @@
 | 6.1 | 给某个应用（如 `chrome`）设「Blocked」 | 它在最前时动作被拒，画面在进模型前被丢掉 | ✅ `opensky rules Notepad block` 后再发 `type`：任务立刻结束，`commands: 0`，摘要 `the app stopped sending the screen (you blocked Notepad in Permissions)` |
 | 6.2 | 给某个应用设「Ask every time」 | 每次点击 / 按键 / 打字都要问 | 🟡 `opensky rules Notepad ask` 后 `type` 每次都弹确认并需批准；但这次确认理由一直是 `the focused element is unknown`，看不出是 ask 规则触发的 |
 | 6.3 | 应用名大小写 / 带 `.exe` 的写法（`chrome`、`chrome.exe`、`WINWORD`） | 都能匹配 | ✅ `opensky rules NOTEPAD block` 匹配到 `Notepad`（摘要里的应用名写成 `NOTEPAD`）；带 `.exe` 的写法未测 |
-| 6.4 | Blocked 应用在另一应用**后面**但仍可见 | 全屏画面里仍能看到它（已知限制）；用 `--private APP` 时看不到 | |
+| 6.4 | Blocked 应用在另一应用**后面**但仍可见 | 全屏画面里仍能看到它（已知限制）；用 `--private APP` 时看不到 | ✅ `opensky rules Notepad block` 后，记事本被 Chrome 挡住一半：不带 `--private` 的 `/api/frame` 画面里能看到记事本（已知限制）；带 `--private chrome` 的 `/api/frame` 只有 Chrome 窗口，看不到记事本 |
 
 ## 7. 语音（Windows）
 
@@ -177,6 +177,22 @@
 - **两条后台输入的小毛病**：
   1. 第一次 `type "hello 123"` 批准确认、任务报 `ok`，但记事本里 UIA 读出 0 个字符；再试一次才出现 10 个字符。疑似首条后台消息丢失。
   2. 从 `rules Notepad block` 切到 `ask` 后第一条 `type` 报 `no_frame_mapping`（`clients/core/src/session.rs`），重试即好。
+
+### 第二轮（5.2 / 5.3 / 5.6 / 6.4）
+
+- **5.3 的绕过（真 bug）**：`brain/loop.py::_plan()` 只给带空格或换行的 `type` 附上目标元素
+  （`elif focus_key or (v == "type" and any(c in a["text"] for c in " \n\r")): out += self._focused()`），
+  `gate.presses_focus()` 也只在这种 `type` 上为真。于是**没有空格的 `type "secret123"` 既没有目标元素、也不触发
+  "the focused element is unknown" 的 floor**，只剩 decider 分数，最后 `verdict: allow` —— 往密码框（UIA
+  `IsPassword=True`、名字 `Password:`）里打字没弹任何确认。带空格的同类命令会弹。修法方向：给所有 `type`
+  都附上聚焦元素（至少带 `secure` 的字段必问）。
+- **WinForms 的 `UseSystemPasswordChar` 框不算数**：UIA 里只是 Pane，Name 直接是明文 `secret123`，所以第一次用
+  WinForms 表单测 5.3 不成立，改用 Chrome 本地页 `<input type=password>` 才拿到 `IsPassword=True` 的密码框。
+- **`confirmations` 不在设置页**：`config.SETTINGS_KEYS` 没有它，`POST /api/settings {"confirmations": false}`
+  回 `400 unknown setting confirmations`；只能写 `~/.config/opensky/config.toml` 或环境变量，改完要重启 brain
+  才生效（不是立刻）。`session.py:445-449`：只有 owner app 能在连接时关。
+- **`press alt+f4` 的确认会弹**（`quits or closes: f4+option`），但批准后 background 客户端拒绝带修饰键的快捷键
+  （`shortcuts with modifiers need drive mode on Windows`），所以关闭应用这一半没真执行。
 
 ## 已知限制（这些不是 bug，别记进失败）
 
