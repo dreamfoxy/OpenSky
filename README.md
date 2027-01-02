@@ -160,7 +160,7 @@ Yes, over MCP: `claude mcp add opensky -- opensky mcp`.
 
 ## Documentation
 
-[Control Center and workflows](docs/CONTROL_CENTER.md) · [Full reference](docs/REFERENCE.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+[Control Center and workflows](docs/CONTROL_CENTER.md) · [Full reference](docs/REFERENCE.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [上手指南（中文）](docs/GETTING_STARTED.md)
 
 ## Developer
 
