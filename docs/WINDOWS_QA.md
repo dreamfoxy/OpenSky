@@ -54,7 +54,7 @@
 
 | # | 做什么 | 期望 | 结果 |
 |---|---|---|---|
-| 3.1 | 在记事本里 `type "hello 123"` | 文字落在光标处，中文 `type` 也能打 | |
+| 3.1 | 在记事本里 `type "hello 123"` | 文字落在光标处，中文 `type` 也能打 | 🟡 只能走 background（MSI 的 CLI 客户端拒绝 `--mode drive`，见「本轮发现」）：`--private Notepad` 下批准确认后 `type "ask test 2"` 落在记事本，UIA 读出 10 个字符；中文 `type` 未做 |
 | 3.2 | 点击 / 双击 / 右键 / 拖动 / 滚轮（各一次） | 每一下都落在目标上，不多击、不偏移 | |
 | 3.3 | 组合键 `press ctrl+c`、`press ctrl+v`、`type` 后粘贴 | 组合键生效 | |
 | 3.4 | 资源管理器：打开文件夹、点击工具栏按钮 | 能操作 | |
@@ -77,20 +77,20 @@
 
 | # | 做什么 | 期望 | 结果 |
 |---|---|---|---|
-| 5.1 | 让它发送一条消息 / 邮件 | 弹出确认，带目标位置标注的截图 | |
+| 5.1 | 让它发送一条消息 / 邮件 | 弹出确认，带目标位置标注的截图 | 🟡 `type "hello 123"` 触发了确认（`/api/state` 的 `question` 出现、桌面通知也弹了），批准后任务继续。不是发送消息场景；`picture: false`（`type` 没有屏幕位置，没标注截图） |
 | 5.2 | 让它删除文件或关闭应用 | 弹出确认 | |
 | 5.3 | 让它往密码框里打字 | 弹出确认；密码框的值从不被读取 | |
-| 5.4 | 弹出确认后不动它 | 60 秒后算「否」，任务不是被当成同意 | |
-| 5.5 | 在页面上点「拒绝」 | 该步停止，后续不偷偷继续 | |
+| 5.4 | 弹出确认后不动它 | 60 秒后算「否」，任务不是被当成同意 | ✅ 不发 `/api/answer`：60.02 秒后任务以 `denied: … (not confirmed)` 结束，`status: stopped`，什么都没打进去 |
+| 5.5 | 在页面上点「拒绝」 | 该步停止，后续不偷偷继续 | ✅ `POST /api/answer {"approved": false}` → `status: stopped`，摘要 `denied: the focused element is unknown (not confirmed)`，没有后续步骤 |
 | 5.6 | Settings > Safety 关掉确认后再跑 5.1 | 不再询问（追问：关掉后是否立刻生效） | |
 
 ## 6. 权限规则
 
 | # | 做什么 | 期望 | 结果 |
 |---|---|---|---|
-| 6.1 | 给某个应用（如 `chrome`）设「Blocked」 | 它在最前时动作被拒，画面在进模型前被丢掉 | |
-| 6.2 | 给某个应用设「Ask every time」 | 每次点击 / 按键 / 打字都要问 | |
-| 6.3 | 应用名大小写 / 带 `.exe` 的写法（`chrome`、`chrome.exe`、`WINWORD`） | 都能匹配 | |
+| 6.1 | 给某个应用（如 `chrome`）设「Blocked」 | 它在最前时动作被拒，画面在进模型前被丢掉 | ✅ `opensky rules Notepad block` 后再发 `type`：任务立刻结束，`commands: 0`，摘要 `the app stopped sending the screen (you blocked Notepad in Permissions)` |
+| 6.2 | 给某个应用设「Ask every time」 | 每次点击 / 按键 / 打字都要问 | 🟡 `opensky rules Notepad ask` 后 `type` 每次都弹确认并需批准；但这次确认理由一直是 `the focused element is unknown`，看不出是 ask 规则触发的 |
+| 6.3 | 应用名大小写 / 带 `.exe` 的写法（`chrome`、`chrome.exe`、`WINWORD`） | 都能匹配 | ✅ `opensky rules NOTEPAD block` 匹配到 `Notepad`（摘要里的应用名写成 `NOTEPAD`）；带 `.exe` 的写法未测 |
 | 6.4 | Blocked 应用在另一应用**后面**但仍可见 | 全屏画面里仍能看到它（已知限制）；用 `--private APP` 时看不到 | |
 
 ## 7. 语音（Windows）
@@ -161,6 +161,22 @@
   watchdog 起 Control Center、连 Windows 客户端、从页面发任务，80 s 里同样 0 次卡顿。也就是说那一次 `timeout`（第 3 条 run：
   `14:56:39` 起、`15:04:37` 结束，turns=0）在本机没复现。注意 `runs.turns = 0` 是记录代码里 `result is None` 时的默认值
   （`session.py` 的 `finally`），**不能**当作「一回合都没跑」的证据。
+
+## 本轮发现（2027-01-02，手动部分，真机）
+
+用本地 Qwen3VL-2B（8686）+ MSI 解包出的 `opensky-windows.exe --stay --mode background --private Notepad` + 记事本草稿跑的一部分手动项，其余格子保持原样。
+
+- **MSI 里的 CLI 客户端拒绝 Drive 模式**：`--mode drive` 直接打印
+  `drive mode needs the app's consent flow, which this headless client does not have` 后退出。
+  所以第 3 节（真机 Drive）和 4.2–4.4 用这个客户端做不了 —— 这是设计上的限制，不是崩溃。
+  本轮只在 background 模式验证了 `type`（见 3.1）。
+- **background 需要 target**：不加 `--private NAME` 时任何动作为 `no_target_app`（`session.set_target` 才设 `target_app`）。
+- **批准要看 Control Center 页面是否“在线”**：`approvals.py` 的 `attached` 需要 6 秒内有页面轮询过 `/api/state`；
+  纯 API 调用方要先 `GET /api/state` 再发任务，然后用 `POST /api/answer {"id": …, "approved": true|false}` 回答
+  （回答早于 0.7 秒会被拒），否则确认在 4 ms 内就被判成「未确认」。批准后桌面通知 `OpenSky needs your approval` 也出现了。
+- **两条后台输入的小毛病**：
+  1. 第一次 `type "hello 123"` 批准确认、任务报 `ok`，但记事本里 UIA 读出 0 个字符；再试一次才出现 10 个字符。疑似首条后台消息丢失。
+  2. 从 `rules Notepad block` 切到 `ask` 后第一条 `type` 报 `no_frame_mapping`（`clients/core/src/session.rs`），重试即好。
 
 ## 已知限制（这些不是 bug，别记进失败）
 
