@@ -9,6 +9,9 @@
 
 pub mod brain;
 
+/// The focused element of the target app, as the brain reads it.
+pub use brain::AxFocus;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -266,6 +269,15 @@ pub struct ClientState {
     pub pointer: Point,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drive_consent: Option<bool>,
+    /// The focused element of the target app, when the client can see it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ax_focus: Option<AxFocus>,
+    /// While the client holds frames (a password field it cannot hide, or no
+    /// Accessibility access): the reason, and since when.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames_held: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames_held_since: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]

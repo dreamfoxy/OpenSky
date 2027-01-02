@@ -144,6 +144,21 @@ pub fn first_window(candidates: &[isize], fallback: isize) -> isize {
     candidates.iter().copied().find(|h| *h != 0).unwrap_or(fallback)
 }
 
+/// The child window that takes typed text, by its class name: an Edit or
+/// RichEdit control, or Scintilla. Background typing needs this when the
+/// target reports no focused window (it is in the background): the frame
+/// around the field ignores WM_CHAR, while the field itself inserts the
+/// character even unfocused. Other apps keep the top-level fallback.
+pub fn text_field(children: &[(String, isize)]) -> Option<isize> {
+    children
+        .iter()
+        .find(|(class, _)| {
+            let class = class.to_ascii_lowercase();
+            class.contains("edit") || class == "scintilla"
+        })
+        .map(|(_, hwnd)| *hwnd)
+}
+
 /// `--private NAME`: the executable's file stem, case-insensitive
 /// (`notepad`, `Notepad.exe` and a full path all match notepad.exe).
 pub fn exe_matches(image_path: &str, name: &str) -> bool {
@@ -224,6 +239,19 @@ mod tests {
             bounds,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_background_type_finds_the_text_field_among_the_frame_s_children() {
+        let kids = vec![
+            ("Microsoft.UI.Content.DesktopChildSiteBridge".into(), 30),
+            ("NotepadTextBox".into(), 31),
+            ("RichEditD2DPT".into(), 32),
+            ("InputSiteWindowClass".into(), 33),
+        ];
+        assert_eq!(text_field(&kids), Some(32));
+        assert_eq!(text_field(&[("ComboBox".into(), 4)]), None, "only edit-like classes");
+        assert_eq!(text_field(&[("Scintilla".into(), 5)]), Some(5));
     }
 
     #[test]

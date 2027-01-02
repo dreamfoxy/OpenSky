@@ -11,7 +11,7 @@ use std::time::Duration;
 use opensky_client_core::backend::Input;
 use opensky_client_core::plan::{Held, PlannedEvent};
 use opensky_client_core::privacy::TargetBinding;
-use opensky_client_core::protocol::Mode;
+use opensky_client_core::protocol::{Mode, Point};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -46,7 +46,8 @@ fn owned_by(h: HWND, target: TargetBinding) -> bool {
 
 /// The target's control that takes keys: the thread's focus window; when
 /// that is null (the app is in the background, so Windows reports no
-/// focus), the caret's window, then the thread's active window, then the
+/// focus), the text field among its children (the frame around it ignores
+/// WM_CHAR), then the caret's window, the thread's active window, then the
 /// topmost window. Each candidate must belong to the target.
 fn focus_window(target: TargetBinding) -> Result<HWND, String> {
     let windows = probe::windows();
@@ -57,23 +58,28 @@ fn focus_window(target: TargetBinding) -> Result<HWND, String> {
     // A Store app's input thread is its CoreWindow's, not the frame host's.
     let top = probe::hwnd(probe::owner_of(top).1);
     // SAFETY: plain queries on a window of the target.
-    unsafe {
+    let candidates = unsafe {
         let thread = GetWindowThreadProcessId(top, None);
         let mut gui = GUITHREADINFO {
             cbSize: size_of::<GUITHREADINFO>() as u32,
             ..Default::default()
         };
-        let candidates = if GetGUIThreadInfo(thread, &mut gui).is_ok() {
+        if GetGUIThreadInfo(thread, &mut gui).is_ok() {
             [gui.hwndFocus, gui.hwndCaret, gui.hwndActive].map(|h| h.0 as isize)
         } else {
             [0; 3]
-        };
-        let h = probe::hwnd(winlist::first_window(&candidates, top.0 as isize));
-        if !owned_by(h, target) {
-            return Err("off_target_window".into());
         }
-        Ok(h)
+    };
+    let mut h = probe::hwnd(winlist::first_window(&candidates, top.0 as isize));
+    if h == top
+        && let Some(field) = winlist::text_field(&probe::descendants(top))
+    {
+        h = probe::hwnd(field);
     }
+    if !owned_by(h, target) {
+        return Err("off_target_window".into());
+    }
+    Ok(h)
 }
 
 fn post(h: HWND, msg: u32, wparam: usize, lparam: isize) -> Result<(), String> {
@@ -290,6 +296,19 @@ impl Input for WinInput {
 
     fn held(&self) -> Vec<String> {
         self.held.names()
+    }
+
+    fn pointer(&self) -> Point {
+        let mut cursor = POINT::default();
+        // SAFETY: a plain read of the cursor's position.
+        if unsafe { GetCursorPos(&mut cursor) }.is_ok() {
+            Point {
+                x: cursor.x as f64,
+                y: cursor.y as f64,
+            }
+        } else {
+            Point { x: 0.0, y: 0.0 }
+        }
     }
 
     fn release_all(&mut self) -> Result<Vec<String>, String> {

@@ -3,7 +3,7 @@
 
 use crate::plan::PlannedEvent;
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
-use crate::protocol::{AxElement, DisplayInfo, Mode};
+use crate::protocol::{AxElement, AxFocus, DisplayInfo, Mode, Point};
 
 /// One encoded frame.
 #[derive(Debug, Clone)]
@@ -48,6 +48,14 @@ pub trait Accessibility {
     /// Act on an element without the pointer (invoke, focus, set value).
     /// Returns the `observed.via` value: ax-press, ax-focus, ax-insert, ax-value.
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String>;
+    /// The element that has keyboard focus in `target` right now, when the
+    /// client can see it: `after_cmd` is filled in by the session. None when
+    /// it cannot tell (the target is not frontmost, so Windows reports no
+    /// focus for it): the brain then treats the focus as unknown and asks
+    /// before typing. Windows: UIA's focused element, target only.
+    fn focus(&mut self, _target: TargetBinding) -> Option<AxFocus> {
+        None
+    }
 }
 
 pub trait Input {
@@ -61,6 +69,11 @@ pub trait Input {
         mode: Mode,
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String>;
+    /// The pointer's position, for `client.state`. Backends that cannot tell
+    /// report the origin; nothing on the brain side decides from it.
+    fn pointer(&self) -> Point {
+        Point { x: 0.0, y: 0.0 }
+    }
     /// Keys and buttons the agent holds down now (`plan::Held::names`). A
     /// backend that posts system input tracks them, leaves them out of its
     /// "user holds a modifier" check, and lets go of them in `release_all`.

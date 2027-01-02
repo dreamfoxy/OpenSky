@@ -115,6 +115,8 @@ pub struct Client<T: Transport> {
     pub results: Vec<CommandResult>,
     /// Local Windows diagnostics, kept separate from the session log and wire results.
     refusals: Vec<InputRefusal>,
+    /// The last command that ran, named by `client.state` `ax_focus.after_cmd`.
+    last_cmd: Option<String>,
 }
 
 impl<T: Transport> Client<T> {
@@ -144,6 +146,7 @@ impl<T: Transport> Client<T> {
             labels: Vec::new(),
             results: Vec::new(),
             refusals: Vec::new(),
+            last_cmd: None,
         }
     }
 
@@ -275,6 +278,8 @@ impl<T: Transport> Client<T> {
         if let Some(target) = self.binding() {
             self.send_table(target, seq, plan.region, size)?;
         }
+        // After the frame: the focus a command left is read fresh each time.
+        self.report_state()?;
         Ok(true)
     }
 
@@ -412,9 +417,11 @@ impl<T: Transport> Client<T> {
             }
             let result = self.execute(&c);
             self.finished.push(result);
+            self.last_cmd = Some(c.cmd_id.clone());
             self.queue.pop_front();
         }
-        self.send_results()
+        self.send_results()?;
+        self.report_state()
     }
 
     fn send_results(&mut self) -> Result<(), String> {
@@ -683,21 +690,42 @@ impl<T: Transport> Client<T> {
         Ok(d)
     }
 
-    /// `client.state` with the pointer and held keys. `frontmost` is the
-    /// frontmost app instance; only the target's name is ever sent.
+    /// `client.state` with the pointer, the held keys and the focused element
+    /// of the target. `frontmost` is the frontmost app instance; only the
+    /// target's name is ever sent. `ax_focus` names the last command this
+    /// client ran, so the brain can tell which focus a line left behind.
     pub fn send_state(
         &mut self,
         held: Vec<String>,
         pointer: Point,
         frontmost: Option<TargetBinding>,
+        ax_focus: Option<AxFocus>,
     ) -> Result<(), String> {
+        let after_cmd = self.last_cmd.clone();
         let state = ClientState {
             held,
             frontmost_app: privacy::frontmost_for_wire(frontmost, &self.cfg.scope),
             pointer,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
+            ax_focus: ax_focus.map(|f| AxFocus { after_cmd, ..f }),
+            frames_held: None,
+            frames_held_since: None,
         };
         self.send(ev::CLIENT_STATE, &state)
+    }
+
+    /// Report the client's state now. Called once per capture and after every
+    /// command, so the focus the brain reads is never older than the last
+    /// line that moved it (it waits FOCUS_REPORT_LAG_S before believing one).
+    pub fn report_state(&mut self) -> Result<(), String> {
+        let held = self.b.input.held();
+        let pointer = self.b.input.pointer();
+        let target = self.binding();
+        let ax_focus = match target {
+            Some(t) => self.b.ax.focus(t),
+            None => None,
+        };
+        self.send_state(held, pointer, None, ax_focus)
     }
 
     /// The CLI prints these once at exit, after releasing input.

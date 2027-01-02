@@ -15,7 +15,7 @@
 
 use opensky_client_core::backend::{Accessibility, AxAction};
 use opensky_client_core::privacy::{AxNode, TargetBinding};
-use opensky_client_core::protocol::AxElement;
+use opensky_client_core::protocol::{AxElement, AxFocus};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
@@ -47,6 +47,8 @@ const _: () = {
 /// Bounds of one read, so a huge app cannot stall the session.
 const MAX_NODES: usize = 3000;
 const MAX_DEPTH: usize = 40;
+/// Longest `ax_focus.title` sent: the gate reads a short label, not the app's text.
+const FOCUS_TITLE_CHARS: usize = 200;
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
     move |e| format!("uia: {what}: {e}")
@@ -200,6 +202,33 @@ impl Accessibility for WinAx {
         }
         let start = probe::memo_start_time();
         Ok(self.last.iter().map(|e| uia::to_ax(e, &start)).collect())
+    }
+
+    fn focus(&mut self, target: TargetBinding) -> Option<AxFocus> {
+        // The focused element is the foreground window's: report it only when
+        // that window belongs to the target. For an app in the background
+        // Windows names no focus, so None goes out and the brain treats the
+        // focus as unknown (it asks before typing).
+        // SAFETY: plain UIA queries on the desktop's focused element.
+        unsafe {
+            let e = self.uia.GetFocusedElementBuildCache(&self.cache).ok()?;
+            if e.CachedProcessId().ok()? as u32 != target.pid {
+                return None;
+            }
+            let mut role = uia::role(e.CachedControlType().map(|c| c.0).unwrap_or(0)).to_string();
+            // The safety gate reads a `secure` mark in the role and asks
+            // before typing into a password field.
+            if e.CachedIsPassword().map(|b| b.as_bool()).unwrap_or(true) {
+                role.push_str(" secure");
+            }
+            let title = e.CachedName().map(|s| s.to_string()).unwrap_or_default();
+            Some(AxFocus {
+                role,
+                title: title.chars().take(FOCUS_TITLE_CHARS).collect(),
+                context: None,
+                after_cmd: None,
+            })
+        }
     }
 
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
