@@ -545,7 +545,12 @@ class Session(LiveMode):
         if self.cfg.ring_size:
             self._validated_jpeg = (payload, w, h)
         if self.blocked_app() is not None:
-            return  # dropped before the ring: no model, MCP caller or Live session sees it
+            # Dropped before the ring: no model, MCP caller or Live session sees
+            # it. The frames kept from before the block are not usable either:
+            # a command planned on one names a frame the client's own window
+            # (KEEP_FRAMES) may have dropped, which is no_frame_mapping.
+            self.ring.clear()
+            return
         prev = self.ring.newest()
         self.ring.push(
             Frame(

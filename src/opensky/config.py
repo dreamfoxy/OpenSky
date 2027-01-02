@@ -73,6 +73,7 @@ SETTINGS_KEYS = (
     "max_daily_tokens",
     "stt_language",
     "recall",
+    "confirmations",
 )
 CONFIG_PATHS = [
     Path.home() / ".config" / "opensky" / "config.toml",

@@ -359,8 +359,10 @@ const views = {
       return [h("label", { htmlFor: input.id }, title), input, h("p", { class: "hint" }, pinned[key] ? `Set in ${pinned[key]}. Change it there.` : hint)];
     };
     const recall = h("input", { type: "checkbox", checked: v.recall });
+    const confirmations = h("input", { type: "checkbox", checked: v.confirmations });
     const form = h("form", { onsubmit: act(async () => {
       const read = { provider: (i) => i.value.trim(), decider: (i) => i.value.trim(), stt_language: (i) => i.value.trim(), recall: (i) => i.checked,
+        confirmations: (i) => i.checked,
         fallback_providers: (i) => i.value.split("\n").map((s) => s.trim()).filter(Boolean),
         max_task_tokens: (i) => Number(i.value || 0), max_daily_tokens: (i) => Number(i.value || 0) };
       const changed = Object.fromEntries(Object.entries(fields).filter(([k]) => !pinned[k]).map(([k, i]) => [k, read[k](i)])
@@ -380,6 +382,8 @@ const views = {
       h("div", { class: "panel" }, h("h2", {}, "Language and memory"),
         field("stt_language", "Spoken language", "A code such as en, ur or fr. Empty: detect it.", h("input", { value: v.stt_language, maxLength: 10 })),
         field("recall", "Use memory", "Send your saved facts, and how a similar earlier task went, with each task.", recall)),
+      h("div", { class: "panel" }, h("h2", {}, "Safety"),
+        field("confirmations", "Ask before risky actions", "A confirmation before typing where the focus is unknown, into a credential field, or before sending, deleting and paying. Off runs those without asking; quitting and closing still ask.", confirmations)),
       h("button", { class: "main" }, "Save"), h("p", { class: "hint" }, `Saved in ${file}`));
     put(page, h("h1", {}, "Settings"), h("p", { class: "lead" }, "These apply from the next task."), form);
   },

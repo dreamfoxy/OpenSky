@@ -193,6 +193,31 @@ def test_settings_are_saved_applied_and_read_at_the_next_start():
     use(test)
 
 
+def test_the_confirmations_switch_reaches_a_connected_session_without_a_restart():
+    async def test(http, center, hub):
+        await sign_in(http, center)
+
+        class Live:
+            confirmations = True
+
+            def turn_busy(self):
+                return False
+
+        live = Live()
+        hub.sessions.add(live)
+        try:
+            offered = (await http.get("/api/settings")).json()["values"]
+            assert offered["confirmations"] is True
+            r = await http.post("/api/settings", json=dict(confirmations=False))
+            assert r.status_code == 200, r.text
+            assert hub.cfg.confirmations is False and live.confirmations is False
+            assert load_config().confirmations is False
+        finally:
+            hub.sessions.discard(live)
+
+    use(test)
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -205,7 +230,7 @@ def test_settings_are_saved_applied_and_read_at_the_next_start():
         dict(decider=""),
         dict(max_daily_tokens=-1),
         dict(max_daily_tokens="5"),
-        dict(confirmations=False),  # the page offers no way to loosen safety
+        dict(confirmations="no"),  # a switch is a boolean or nothing
         dict(drive_allowed=True),
         dict(base_urls={"openai": "http://evil"}),
     ],

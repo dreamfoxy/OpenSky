@@ -66,6 +66,11 @@ class FrameRing:
         with self._lock:
             return self._frames[-1] if self._frames else None
 
+    def clear(self) -> None:
+        """Forget every kept frame. A push wakes readers as usual."""
+        with self._lock:
+            self._frames.clear()
+
     @property
     def seq(self) -> int:
         return self._seq

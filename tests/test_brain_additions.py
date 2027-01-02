@@ -75,22 +75,60 @@ def test_a_blocked_app_gets_no_model_call_and_no_frame(models):
             s.policy.set("Vault", "block")
             await send(ws, "client.state", frontmost_app="Vault")
             await asyncio.sleep(0.05)
-            before = s.ring.newest().seq
+            assert s.ring.newest() is not None
             await ws.send(frame(99, "black"))
             await asyncio.sleep(0.1)
-            assert s.ring.newest().seq == before, "the blocked app's frame was dropped"
+            # Neither the blocked frame nor the ones from before it stay: a
+            # command planned on one would name a frame the client no longer
+            # maps (no_frame_mapping after a block is lifted).
+            assert s.ring.newest() is None
             with pytest.raises(ValueError, match="you blocked Vault"):
                 await s.call("observe")
             monkey = s.brain()
             monkey.cfg.frames_held_max_s = 0.1
             assert (await monkey.run("read it")).error.endswith("you blocked Vault in Permissions")
             assert models["openai:main"].calls == []
-            # Back in an allowed app, frames flow again.
+            # Back in an allowed app, frames flow again: none is used until the
+            # client sends the first one after the block.
             await send(ws, "client.state", frontmost_app="Notes")
             await asyncio.sleep(0.05)
+            assert s.ring.newest() is None
             await ws.send(frame(100))
             await asyncio.sleep(0.1)
             assert s.ring.newest().seq == 100
+
+    asyncio.run(run())
+
+
+def test_after_a_block_is_lifted_the_first_task_names_the_new_frame(models):
+    models["openai:main"] = Planner(script='click 4 6\ndone "ok"\n')
+
+    async def run():
+        async with client("background") as (ws, s):
+            setup(s)
+            await ws.send(frame(20))
+            await asyncio.sleep(0.05)
+            s.policy.set("Vault", "block")
+            await send(ws, "client.state", frontmost_app="Vault")
+            await asyncio.sleep(0.05)
+            await ws.send(frame(21, "black"))  # dropped with the block
+            await asyncio.sleep(0.1)
+            await send(ws, "client.state", frontmost_app="Notes")
+            await asyncio.sleep(0.05)
+            assert s.ring.newest() is None, "no pre-block frame is left to plan on"
+            before = s.job
+            await send(ws, "input.text.append", text="do it")
+            await asyncio.sleep(0.3)  # the task waits for a frame from after the block
+            await ws.send(frame(22))
+            cmd = (await until(ws, "computer.commands"))["cmds"][0]
+            assert cmd["frame_seq"] == 22, "not the pre-block frame the client no longer maps"
+            await ack(ws, cmd)
+            async with asyncio.timeout(8):
+                while s.job is before or not s.job.done():
+                    if s.pending:
+                        for key in list(s.pending):
+                            s.resolve(key, dict(cmd_id=key, ok=True, at=1))
+                    await asyncio.sleep(0.02)
 
     asyncio.run(run())
 

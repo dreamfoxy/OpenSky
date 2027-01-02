@@ -467,6 +467,12 @@ class Center:
             raise
         for key, value in changes.items():
             setattr(self.hub.cfg, key, value)  # the next task uses it
+        if "confirmations" in changes:
+            # A live session keeps its own copy (the owner app may turn it on
+            # at connect); without this the saved switch waits for a restart.
+            for s in [*self.hub.sessions, self.hub.preview]:
+                if s is not None:
+                    s.confirmations = changes["confirmations"]
         self.hub.store.audit("settings", ", ".join(sorted(changes)), result="saved")
         return dict(saved=sorted(changes))
 

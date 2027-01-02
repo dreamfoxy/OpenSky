@@ -2027,14 +2027,16 @@ class Brain(Watch):
             else:
                 # Another CLI job may have taken and released the active slot.
                 self.tasks.activate(self.note_task_id)
+        # Before waiting for a frame: a blocked app's frames are dropped (and
+        # the kept ones cleared), so waiting would only add the timeout.
+        if (app := self.blocked_app()) is not None:
+            return RunResult("blocked", error=f"you blocked {app} in Permissions")
         first = await self.ring.wait_first(timeout=5.0)
         if first is None:
             return RunResult(
                 "error",
                 error="no frames captured (Screen Recording permission? The Mac app also holds frames while Accessibility is off or a focused password field cannot be hidden)",
             )
-        if (app := self.blocked_app()) is not None:
-            return RunResult("blocked", error=f"you blocked {app} in Permissions")
         utterance = self.transcript[-1] if self.transcript else task
         await self.ground_target(utterance, self.ring.newest() or first)
         result = RunResult("max_turns")

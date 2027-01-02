@@ -174,7 +174,7 @@
 - **批准要看 Control Center 页面是否“在线”**：`approvals.py` 的 `attached` 需要 6 秒内有页面轮询过 `/api/state`；
   纯 API 调用方要先 `GET /api/state` 再发任务，然后用 `POST /api/answer {"id": …, "approved": true|false}` 回答
   （回答早于 0.7 秒会被拒），否则确认在 4 ms 内就被判成「未确认」。批准后桌面通知 `OpenSky needs your approval` 也出现了。
-- **两条后台输入的小毛病**：
+- **两条后台输入的小毛病**（均已修，见下方「修复记录：第三轮」）：
   1. 第一次 `type "hello 123"` 批准确认、任务报 `ok`，但记事本里 UIA 读出 0 个字符；再试一次才出现 10 个字符。疑似首条后台消息丢失。
   2. 从 `rules Notepad block` 切到 `ask` 后第一条 `type` 报 `no_frame_mapping`（`clients/core/src/session.rs`），重试即好。
 
@@ -188,7 +188,7 @@
   都附上聚焦元素（至少带 `secure` 的字段必问）。
 - **WinForms 的 `UseSystemPasswordChar` 框不算数**：UIA 里只是 Pane，Name 直接是明文 `secret123`，所以第一次用
   WinForms 表单测 5.3 不成立，改用 Chrome 本地页 `<input type=password>` 才拿到 `IsPassword=True` 的密码框。
-- **`confirmations` 不在设置页**：`config.SETTINGS_KEYS` 没有它，`POST /api/settings {"confirmations": false}`
+- **`confirmations` 不在设置页**（已修，见下方「修复记录：第三轮」）：`config.SETTINGS_KEYS` 没有它，`POST /api/settings {"confirmations": false}`
   回 `400 unknown setting confirmations`；只能写 `~/.config/opensky/config.toml` 或环境变量，改完要重启 brain
   才生效（不是立刻）。`session.py:445-449`：只有 owner app 能在连接时关。
 - **`press alt+f4` 的确认会弹**（`quits or closes: f4+option`），但批准后 background 客户端拒绝带修饰键的快捷键
@@ -220,6 +220,31 @@
   → 弹确认 `the focused element is unknown`（60 秒）；回答拒绝 → `status: stopped`，没有字符落进密码框。
   已知限制：因为 Windows 客户端不报 `ax_focus`，同机的普通文本框 `type` 也会弹确认（原因同样是「不知道聚焦
   在哪个字段」）；要细粒度区分需让 Windows 客户端上报 `ax_focus`（Rust 侧改动，尚未做）。
+
+### 修复记录：2027-01-02 第三轮（4 项）
+
+1. **后台 `type` 报 `ok` 却一个字都没落下**：根因是 `focus_window()`（`clients/windows/src/win/input.rs`）在
+   应用不在前台时拿不到线程焦点（`GetGUIThreadInfo` 的 `active/focus/caret` 全为 0，真机 `qa_probe` 已确认），
+   退回把 `WM_CHAR` 投给顶层框架窗；框架窗（WinUI 记事本的 `Notepad` 窗）不处理字符，`PostMessageW` 却成功，
+   于是命令报 `ok`。修法：当焦点窗口就是框架窗时，改投给它的文本子控件（`winlist::text_field`：
+   `Edit`/`RichEdit*`/`Scintilla`），没有这样的子控件仍走原路。真机验证：最小化记事本后用
+   `PostMessage(WM_CHAR)` 直接发给 `RichEditD2DPT` 子窗，UIA 读出 3 → 6 个字符，落字成功。
+   注：本机仍无 MSVC 链接器，客户端只能过 `rustfmt --check`，**没有重新构建 exe 复验**。
+2. **`block → ask` 后首条命令 `no_frame_mapping`**：`session.rs` 的 blocked 分支原来只 `return`（不存帧），
+   brain 的 `FrameRing` 里还留着 block 之前的旧帧，解封后第一条命令用旧 seq 去查新帧的映射。
+   现在 blocked 分支会 `ring.clear()`，`brain/loop.py::run()` 把 `blocked_app()` 判断移到 `wait_first`
+   之前（否则清空后空等 5 秒报「no frames captured」）。`tests/test_brain_additions.py` 加了回归用例：
+   解封后第一帧的 seq 就是新帧的 seq；去掉 `ring.clear()` 时该用例失败。
+3. **`confirmations` 上设置页**：`config.SETTINGS_KEYS` 加 `confirmations`；`center/__init__.py::save_settings()`
+   把它推给已连接的会话（`s.confirmations`），不用重启 brain；`center/static/app.js` 的 Safety 面板加
+   「Ask before risky actions」。仍按原文案「These apply from the next task.」——正在跑的那一轮不变。
+   页面现在能放松安全（原来是「页面不能关确认」）。
+4. **Windows 客户端上报 `ax_focus`**：新增 `Accessibility::focus()`（`clients/core/src/backend.rs`，默认 `None`）
+   与 `Input::pointer()`；`WinAx::focus` 用 UIA `GetFocusedElementBuildCache` 读系统焦点元素，**只报
+   属于 target 进程的那个**（后台应用 Windows 不给焦点报告 → `None` → brain 照旧当作未知焦点去问）；
+   角色带 `secure` 标记（`IsPassword`）。`Client::report_state()` 在抓帧后与每条命令后发 `client.state`，
+   `ax_focus.after_cmd` 是最近一条跑完的命令 id。`clients/protocol/src/lib.rs` 的 `ClientState` 补
+   `ax_focus`/`frames_held`/`frames_held_since` 三个字段。**未编译验证**（无链接器）。
 
 ## 已知限制（这些不是 bug，别记进失败）
 

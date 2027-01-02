@@ -73,11 +73,14 @@ Saved in `~/.opensky/settings.json`. A config file, an environment variable or a
 | `max_task_tokens`, `max_daily_tokens` | 0 (none) | Checked before each turn. Only what the model provider reports; safety checker calls are not counted |
 | `recall` | on | See Memory |
 | `stt_language` | detect | Such as `en` or `ur` |
+| `confirmations` | on | Ask before risky actions. Turning it off applies from the next task, like the other settings |
 | `record_runs` | on | Config file only: history and audit log |
 
 Keys stay in environment variables. The page shows whether one is found, never its value.
 
-The page cannot turn off confirmations or allow Drive mode.
+The page cannot allow Drive mode. It can turn confirmations off (Safety -> "Ask before risky actions"):
+every confirmation then becomes an allow, except quit and close shortcuts (`CLOSE_COMBOS`) and deny rules,
+which still ask (`src/opensky/safety/gate.py`).
 
 ## What is stored
 
