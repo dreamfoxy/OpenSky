@@ -71,7 +71,7 @@
 | 4.2 | Background | 让它在别的应用里做一次点击，同时你切到另一个窗口 | 指针不动，它照做；你仍能操作 | |
 | 4.3 | Drive | 同上任务 | 真鼠标真键盘；移动鼠标能打断 | |
 | 4.4 | Guide | 问「怎么导出？」 | 只在屏上指出目标 / 画标记，不点击 | |
-| 4.5 | 切换模式 | 空闲时切到别的模式再跑一个任务 | 新任务用新模式，不需要重连 | |
+| 4.5 | 切换模式 | 空闲时切到别的模式再跑一个任务 | 新任务用新模式，不需要重连 | 🟡 客户端 `--mode background` 启动时有 `background`/`dry-run` 两种：`POST /api/mode` 切到 dry-run 后下一个任务记录 `mode: dry-run`，切回 background 后再发任务被拒（`The Demo model is scripted and runs in dry-run only…`）；客户端始终 1 个连接未重连。背景模式下真正跑任务未做（脚本模型只能在 dry-run 跑） |
 
 ## 5. 审批
 
